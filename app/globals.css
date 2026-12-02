@@ -129,3 +129,9 @@
     @apply font-sans;
   }
 }
+
+@keyframes fill-flash {
+  0%   { background: #dcfce7; border-color: #22c55e; box-shadow: 0 0 0 3px rgb(34 197 94 / .25); }
+  100% { background: #fff;    border-color: #86efac; box-shadow: 0 0 0 0 transparent; }
+}
+.animate-fill-flash { animation: fill-flash .8s ease-out both; }
