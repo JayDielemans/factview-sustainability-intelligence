@@ -1,3 +1,4 @@
+
 "use client";
 
 import { useState, useRef, useEffect, useMemo } from "react";
@@ -10,8 +11,14 @@ import {
   type Variants,
 } from "motion/react";
 import { Input } from "@/components/ui/input";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from "@/components/ui/input-group";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   ArrowRight,
   ArrowLeft,
@@ -22,8 +29,14 @@ import {
   ChevronDown,
   ChevronRight,
   X,
+  User,
+  Info,
 } from "lucide-react";
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import {
+  Field,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field";
 import {
   Select,
   SelectContent,
@@ -58,11 +71,8 @@ const KVK_RECHTSVORMEN = [
   "Overige rechtsvorm",
 ] as const;
 
-// Straatnaam + huisnummer (bijv. "Kerkstraat 12", "1e van Swindenstraat 45-A", "Stationsplein 1 bis")
 const ADRES_REGEX = /^[A-Za-zÀ-ÿ0-9'’.\-\s]{2,}\s+\d+[A-Za-z0-9\-\s/]*$/;
-// Nederlandse postcode (bijv. "1234 AB" of "1234AB")
 const NL_POSTCODE_REGEX = /^[1-9][0-9]{3}\s?[A-Za-z]{2}$/;
-// Internationale fallback (bijv. België "2000" of Duitsland "47533")
 const INTL_POSTCODE_REGEX = /^[A-Za-z0-9\-\s]{3,10}$/;
 
 function isValidFieldValue(
@@ -84,7 +94,6 @@ function isValidFieldValue(
   return true;
 }
 
-// Normaliseert KVK API strings (zoals "Besloten Vennootschap met gewone structuur" of "BV") naar de MKB-lijst
 function normalizeRechtsvorm(raw?: string): string {
   if (!raw) return "";
   const lower = raw.toLowerCase().trim();
@@ -361,7 +370,7 @@ const NACE_CATEGORIES: NaceCategory[] = [
   },
 ];
 
-type Step = 1 | 2 | 3;
+type Step = 1 | 2;
 type SearchStatus = "idle" | "loading" | "success";
 
 type CompanyForm = {
@@ -372,6 +381,7 @@ type CompanyForm = {
   postcode: string;
   plaats: string;
   vestigingsland: string;
+  fte: string;
 };
 
 type FormErrors = Partial<Record<keyof CompanyForm, boolean>>;
@@ -384,6 +394,7 @@ const EMPTY_FORM: CompanyForm = {
   postcode: "",
   plaats: "",
   vestigingsland: "Nederland",
+  fte: "",
 };
 
 const REQUIRED_STEP1_FIELDS: (keyof CompanyForm)[] = [
@@ -409,8 +420,7 @@ const AUTOFILL_FIELDS = [...KVK_FIELDS, "vestigingsland"] as const;
 
 const STEPS = [
   { id: 1, label: "Bedrijfsgegevens" },
-  { id: 2, label: "Omvang & cijfers" },
-  { id: 3, label: "Locaties" },
+  { id: 2, label: "Omvang & Locaties" },
 ] as const;
 
 const stepVariants: Variants = {
@@ -590,7 +600,6 @@ function NaceSelector({
             transition={{ duration: 0.15 }}
             className="absolute right-0 bottom-full left-0 z-50 mb-1.5 w-full overflow-hidden rounded-lg border border-gray-200 bg-white shadow-xl"
           >
-            {/* Zoekbalk */}
             <div className="border-b border-gray-200 p-2.5">
               <div className="relative">
                 <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -615,7 +624,6 @@ function NaceSelector({
               </div>
             </div>
 
-            {/* Navigatiebalk voor laag 2 (binnen een hoofdcategorie) */}
             {!trimmedSearch && currentCategory && (
               <div className="flex items-center gap-2 border-b border-gray-200 bg-gray-50 px-3 py-2">
                 <button
@@ -633,7 +641,6 @@ function NaceSelector({
               </div>
             )}
 
-            {/* Lijstinhoud */}
             <div className="max-h-72 overflow-y-auto p-1.5">
               {trimmedSearch ? (
                 searchResults.length === 0 ? (
@@ -724,7 +731,6 @@ function NaceSelector({
               )}
             </div>
 
-            {/* Footer met selectie-overzicht en wissen */}
             {selectedCodes.length > 0 && (
               <div className="flex items-center justify-between border-t border-gray-200 bg-gray-50 px-3 py-2 text-xs">
                 <span className="truncate font-medium text-zinc-700">
@@ -837,6 +843,7 @@ export default function Start() {
       const data = await res.json();
 
       const nextForm: CompanyForm = {
+        ...EMPTY_FORM,
         handelsnaam: data.handelsnaam ?? "",
         rechtsvorm: normalizeRechtsvorm(data.rechtsvorm),
         naceCode: Array.isArray(data.naceCode)
@@ -892,9 +899,6 @@ export default function Start() {
   const handleFinish = () => {
     if (isFinishing) return;
     setIsFinishing(true);
-
-    // TODO: profiel opslaan
-
     setTimeout(() => router.push("/dashboard"), 800);
   };
 
@@ -986,9 +990,7 @@ export default function Start() {
                         </AnimatePresence>
                       </div>
                       <form
-                        onSubmit={async (e) => {
-                          handleKvkSearch(e);
-                        }}
+                        onSubmit={handleKvkSearch}
                         className="mt-3 flex flex-col gap-3 sm:flex-row"
                       >
                         <div ref={searchScope} className="relative flex-1">
@@ -1228,21 +1230,65 @@ export default function Start() {
 
                 {step === 2 && (
                   <div className="grid flex-1 grid-cols-1 gap-4 lg:grid-cols-2 lg:gap-5">
-                    <div className={`${CARD} flex flex-col`}>
-                      <div className={CARD_TITLE}>Omvang</div>
-                      Fte, balanstotaal, jaaromzet, dochterondernemingen?
-                    </div>
-                    <div className={`${CARD} flex flex-col`}>
-                      <div className={CARD_TITLE}>Certificeringen</div>
-                      Cert1, Cert2, Cert3
-                    </div>
-                  </div>
-                )}
+                    <div className="flex h-full flex-col gap-4 lg:gap-5">
+                      <div className={`${CARD} flex flex-col`}>
+                        <div className={CARD_TITLE}>Omvang</div>
+                        <FieldGroup className={GRID}>
+                          <Field>
+                            <div className="flex items-center gap-1.5">
+                              <FieldLabel htmlFor="fte" className={LABEL}>
+                                Aantal medewerkers (fte)
+                              </FieldLabel>
+                              <Popover>
+                                <PopoverTrigger
+                                  type="button"
+                                  aria-label="Uitleg over FTE"
+                                  className="inline-flex items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                >
+                                  <Info className="size-4" />
+                                </PopoverTrigger>
+                                <PopoverContent
+                                  side="top"
+                                  align="start"
+                                  className="w-72 text-sm text-zinc-700"
+                                >
+                                  Tel alle medewerkers in loondienst op naar voltijd
+                                  (bijv. 36/40 uur = 1 FTE). Vrijwilligers en stagiairs
+                                  tellen niet mee.
+                                </PopoverContent>
+                              </Popover>
+                            </div>
+                            <InputGroup className="h-11 bg-white">
+                              <InputGroupInput
+                                id="fte"
+                                type="number"
+                                step={0.1}
+                                min={0}
+                                placeholder="Bijv. 12"                               
+                                className="text-base! text-zinc-900"
+                              />
+                              <InputGroupAddon>
+                                <User className="size-4 text-muted-foreground" />
+                              </InputGroupAddon>
+                            </InputGroup>
+                          </Field>
+                        </FieldGroup>
+                      </div>
 
-                {step === 3 && (
-                  <div className={`${CARD} flex flex-1 flex-col`}>
-                    <div className={CARD_TITLE}>Locaties</div>
-                    Hoofd en nevenvestigingen
+                      <div className={`${CARD} flex flex-1 flex-col`}>
+                        <div className={CARD_TITLE}>Certificeringen</div>
+                        <div className="mt-4 text-sm text-muted-foreground">
+                          Cert1, Cert2, Cert3
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className={`${CARD} flex flex-col`}>
+                      <div className={CARD_TITLE}>Locaties</div>
+                      <p className="mt-2 text-sm text-muted-foreground">
+                        Hoofdvestiging en eventuele nevenvestigingen
+                      </p>
+                    </div>
                   </div>
                 )}
               </motion.div>
@@ -1253,7 +1299,7 @@ export default function Start() {
                 <Button
                   variant="outline"
                   className="h-12 gap-2 px-5 text-base! active:scale-[0.97] sm:px-6"
-                  onClick={() => goTo((step - 1) as Step)}
+                  onClick={() => goTo(1)}
                 >
                   <ArrowLeft className="size-5!" />
                   Vorige stap
@@ -1272,8 +1318,6 @@ export default function Start() {
                     if (validateStep1()) {
                       goTo(2);
                     }
-                  } else if (step < 3) {
-                    goTo((step + 1) as Step);
                   } else {
                     handleFinish();
                   }
@@ -1281,14 +1325,14 @@ export default function Start() {
               >
                 <AnimatePresence mode="wait" initial={false}>
                   <motion.span
-                    key={step < 3 ? "next" : isFinishing ? "saved" : "finish"}
+                    key={step === 1 ? "next" : isFinishing ? "saved" : "finish"}
                     className="flex items-center justify-center gap-2"
                     initial={{ opacity: 0, y: 6 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -6 }}
                     transition={{ duration: 0.15 }}
                   >
-                    {step < 3 ? (
+                    {step === 1 ? (
                       <>
                         Volgende stap
                         <ArrowRight className="size-5! transition-transform group-hover:translate-x-0.5" />
