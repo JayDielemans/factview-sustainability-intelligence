@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useState, useRef, useEffect, useMemo } from "react";
@@ -31,6 +30,8 @@ import {
   X,
   User,
   Info,
+  Plus,
+  Trash2,
 } from "lucide-react";
 import {
   Field,
@@ -47,7 +48,16 @@ import {
 
 import countries from "i18n-iso-countries";
 
+let idCounter = 0;
+function createId(prefix = "id"): string {
+  idCounter += 1;
+  return `${prefix}-${idCounter}`;
+}
+
 const landenObject = countries.getNames("nl", { select: "official" });
+const LAND_NAAR_CODE: Record<string, string> = Object.fromEntries(
+  Object.entries(landenObject).map(([code, naam]) => [naam, code])
+);
 const alleLanden = Object.values(landenObject).sort((a, b) =>
   a.localeCompare(b, "nl")
 );
@@ -370,8 +380,18 @@ const NACE_CATEGORIES: NaceCategory[] = [
   },
 ];
 
-type Step = 1 | 2;
+type Step = 1 | 2 | 3;
 type SearchStatus = "idle" | "loading" | "success";
+type RapportageBasis = "individueel" | "geconsolideerd";
+
+type Dochteronderneming = {
+  id: string;
+  naam: string;
+  adres: string;
+  postcode: string;
+  plaats: string;
+  land: string;
+};
 
 type CompanyForm = {
   handelsnaam: string;
@@ -382,6 +402,8 @@ type CompanyForm = {
   plaats: string;
   vestigingsland: string;
   fte: string;
+  rapportageBasis: RapportageBasis;
+  dochterondernemingen: Dochteronderneming[];
 };
 
 type FormErrors = Partial<Record<keyof CompanyForm, boolean>>;
@@ -395,9 +417,28 @@ const EMPTY_FORM: CompanyForm = {
   plaats: "",
   vestigingsland: "Nederland",
   fte: "",
+  rapportageBasis: "individueel",
+  dochterondernemingen: [],
 };
 
-const REQUIRED_STEP1_FIELDS: (keyof CompanyForm)[] = [
+const EMPTY_SUBSIDIARY: Omit<Dochteronderneming, "id"> = {
+  naam: "",
+  adres: "",
+  postcode: "",
+  plaats: "",
+  land: "Nederland",
+};
+
+const REQUIRED_STEP1_FIELDS: (keyof Pick<
+  CompanyForm,
+  | "handelsnaam"
+  | "rechtsvorm"
+  | "naceCode"
+  | "adres"
+  | "postcode"
+  | "plaats"
+  | "vestigingsland"
+>)[] = [
   "handelsnaam",
   "rechtsvorm",
   "naceCode",
@@ -420,7 +461,8 @@ const AUTOFILL_FIELDS = [...KVK_FIELDS, "vestigingsland"] as const;
 
 const STEPS = [
   { id: 1, label: "Bedrijfsgegevens" },
-  { id: 2, label: "Omvang & Locaties" },
+  { id: 2, label: "Structuur & Labels" },
+  { id: 3, label: "Locaties" },
 ] as const;
 
 const stepVariants: Variants = {
@@ -757,6 +799,8 @@ const CARD_TITLE = "font-display text-2xl lg:text-3xl";
 const LABEL = "text-sm font-medium text-zinc-700";
 const FIELD = "h-11 bg-white px-4 text-base!";
 const GRID = "mt-3 grid grid-cols-1 gap-3 lg:mt-4 lg:gap-4";
+const ERROR_STYLE =
+  "border-red-500 bg-red-50/40 focus-visible:border-red-500 focus-visible:ring-red-500/20";
 
 export default function Start() {
   const router = useRouter();
@@ -773,16 +817,20 @@ export default function Start() {
   const [autoFilled, setAutoFilled] = useState<Set<string>>(new Set());
   const [searchScope, animateSearch] = useAnimate();
 
+  const [isAddingSub, setIsAddingSub] = useState(false);
+  const [editingSubId, setEditingSubId] = useState<string | null>(null);
+  const [newSub, setNewSub] = useState(EMPTY_SUBSIDIARY);
+
   const isLoading = status === "loading";
   const isQueryEmpty = !query.trim();
   const hasData = KVK_FIELDS.some((k) => formData[k] !== "");
 
   const goTo = (next: Step) => setPage([next, next > step ? 1 : -1]);
 
+  const fit = step === 2 ? "lg:min-h-0" : "";
+
   const fieldStyle = (name: keyof CompanyForm) => {
-    if (formErrors[name]) {
-      return "border-red-500 bg-red-50/40 focus-visible:border-red-500 focus-visible:ring-red-500/20";
-    }
+    if (formErrors[name]) return ERROR_STYLE;
     if (!autoFilled.has(name)) return "";
     return flashing ? "animate-fill-flash" : "border-green-300";
   };
@@ -843,7 +891,7 @@ export default function Start() {
       const data = await res.json();
 
       const nextForm: CompanyForm = {
-        ...EMPTY_FORM,
+        ...formData,
         handelsnaam: data.handelsnaam ?? "",
         rechtsvorm: normalizeRechtsvorm(data.rechtsvorm),
         naceCode: Array.isArray(data.naceCode)
@@ -896,6 +944,78 @@ export default function Start() {
     setStatus("idle");
   };
 
+  const closeSubForm = () => {
+    setNewSub(EMPTY_SUBSIDIARY);
+    setEditingSubId(null);
+    setIsAddingSub(false);
+  };
+
+  const handleStartAddSubsidiary = () => {
+    setEditingSubId(null);
+    setNewSub(EMPTY_SUBSIDIARY);
+    setIsAddingSub(true);
+  };
+
+  const handleStartEditSubsidiary = (sub: Dochteronderneming) => {
+    setEditingSubId(sub.id);
+    setNewSub({
+      naam: sub.naam,
+      adres: sub.adres,
+      postcode: sub.postcode,
+      plaats: sub.plaats,
+      land: sub.land,
+    });
+    setIsAddingSub(true);
+  };
+
+  const isSubValid =
+    newSub.naam.trim() !== "" &&
+    newSub.adres.trim() !== "" &&
+    newSub.postcode.trim() !== "" &&
+    newSub.plaats.trim() !== "" &&
+    newSub.land.trim() !== "";
+
+  const handleSaveSubsidiary = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isSubValid) return;
+
+    const payload = {
+      naam: newSub.naam.trim(),
+      adres: newSub.adres.trim(),
+      postcode: newSub.postcode.trim(),
+      plaats: newSub.plaats.trim(),
+      land: newSub.land,
+    };
+
+    setFormData((prev) => ({
+      ...prev,
+      dochterondernemingen: editingSubId
+        ? prev.dochterondernemingen.map((item) =>
+            item.id === editingSubId ? { ...item, ...payload } : item
+          )
+        : [
+            {
+              id: createId("sub"),
+              ...payload,
+            },
+            ...prev.dochterondernemingen,
+          ],
+    }));
+    closeSubForm();
+  };
+
+  const handleRemoveSubsidiary = (id: string) => {
+    if (editingSubId === id) {
+      closeSubForm();
+    }
+    setFormData((prev) => ({
+      ...prev,
+      dochterondernemingen: prev.dochterondernemingen.filter(
+        (item) => item.id !== id
+      ),
+    }));
+  };
+
   const handleFinish = () => {
     if (isFinishing) return;
     setIsFinishing(true);
@@ -904,8 +1024,10 @@ export default function Start() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="flex min-h-dvh flex-col overflow-x-clip">
-        <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-4 py-4 sm:px-6 lg:px-8 lg:py-6">
+      <div className="flex min-h-dvh flex-col overflow-x-clip lg:h-dvh">
+        <main
+          className={`mx-auto flex w-full max-w-6xl flex-1 flex-col px-4 py-4 sm:px-6 lg:px-8 lg:py-6 ${fit}`}
+        >
           <section id="progression" className="shrink-0">
             <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between lg:gap-6">
               <div className="flex items-center gap-4 lg:gap-5">
@@ -917,12 +1039,12 @@ export default function Start() {
                 </h1>
               </div>
 
-              <div className="w-full shrink-0 lg:w-136">
+              <div className="w-full shrink-0 lg:w-176">
                 <div className="flex gap-3 lg:gap-4">
                   {STEPS.map((s) => (
                     <div key={s.id} className="flex min-w-0 flex-1 flex-col gap-2">
                       <span
-                        className={`hidden whitespace-nowrap text-sm transition-colors md:block lg:text-base ${
+                        className={`hidden truncate text-sm transition-colors md:block ${
                           step === s.id
                             ? "font-semibold text-zinc-900"
                             : "text-muted-foreground"
@@ -949,7 +1071,10 @@ export default function Start() {
             </div>
           </section>
 
-          <section id="grid" className="mt-4 flex flex-1 flex-col gap-4 lg:mt-5 lg:gap-5">
+          <section
+            id="grid"
+            className={`mt-4 flex flex-1 flex-col gap-4 lg:mt-5 lg:gap-5 ${fit}`}
+          >
             <AnimatePresence mode="wait" custom={dir} initial={false}>
               <motion.div
                 key={step}
@@ -959,7 +1084,7 @@ export default function Start() {
                 animate="center"
                 exit="exit"
                 transition={{ duration: 0.2, ease: "easeOut" }}
-                className="flex flex-1 flex-col gap-4 lg:gap-5"
+                className={`flex flex-1 flex-col gap-4 lg:gap-5 ${fit}`}
               >
                 {step === 1 && (
                   <>
@@ -1229,9 +1354,304 @@ export default function Start() {
                 )}
 
                 {step === 2 && (
-                  <div className="grid flex-1 grid-cols-1 gap-4 lg:grid-cols-2 lg:gap-5">
-                    <div className="flex h-full flex-col gap-4 lg:gap-5">
-                      <div className={`${CARD} flex flex-col`}>
+                  <div className="grid flex-1 grid-cols-1 gap-4 lg:min-h-0 lg:grid-cols-2 lg:grid-rows-[minmax(0,1fr)] lg:gap-5">
+                    <div className={`${CARD} flex min-h-0 flex-col`}>
+                      <div className="shrink-0">
+                        <h2 className={CARD_TITLE}>Consolidatie</h2>
+                        <div className="mt-4 mb-2">
+                          <div
+                            role="radiogroup"
+                            aria-label="Basis van rapportage"
+                            className="grid grid-cols-2 rounded-lg border border-gray-300 bg-gray-200/80 p-1"
+                          >
+                            {(
+                              [
+                                { id: "individueel", label: "Individueel" },
+                                { id: "geconsolideerd", label: "Geconsolideerd" },
+                              ] as const
+                            ).map((option) => {
+                              const active = formData.rapportageBasis === option.id;
+                              return (
+                                <button
+                                  key={option.id}
+                                  type="button"
+                                  role="radio"
+                                  aria-checked={active}
+                                  onClick={() => {
+                                    setFormData((prev) => ({
+                                      ...prev,
+                                      rapportageBasis: option.id,
+                                    }));
+                                    if (option.id === "individueel") {
+                                      closeSubForm();
+                                    }
+                                  }}
+                                  className={`relative flex h-10 items-center justify-center rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                                    active
+                                      ? "text-white"
+                                      : "text-zinc-600 hover:text-zinc-900"
+                                  }`}
+                                >
+                                  {active && (
+                                    <motion.div
+                                      layoutId="rapportageBasisPill"
+                                      transition={{
+                                        type: "spring",
+                                        stiffness: 420,
+                                        damping: 32,
+                                      }}
+                                      className="absolute inset-0 rounded-md bg-primary shadow-xs"
+                                    />
+                                  )}
+                                  <span className="relative z-10">
+                                    {option.label}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+
+                      <AnimatePresence mode="wait" initial={false}>
+                        {formData.rapportageBasis === "geconsolideerd" ? (
+                          <motion.div
+                            key="geconsolideerd"
+                            initial={{ opacity: 0, y: 8 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: -6 }}
+                            transition={{ duration: 0.2 }}
+                            className="mt-3 flex min-h-0 flex-1 flex-col"
+                          >
+                            <div className="flex shrink-0 items-center justify-between">
+                              <span className={LABEL}>
+                                Dochterondernemingen
+                                {formData.dochterondernemingen.length > 0 && (
+                                  <span className="ml-1.5 font-normal text-muted-foreground">
+                                    ({formData.dochterondernemingen.length})
+                                  </span>
+                                )}
+                              </span>
+                            </div>
+
+                            <AnimatePresence>
+                              {isAddingSub && (
+                                <motion.form
+                                  initial={{ opacity: 0, height: 0 }}
+                                  animate={{ opacity: 1, height: "auto" }}
+                                  exit={{ opacity: 0, height: 0 }}
+                                  transition={{ duration: 0.2 }}
+                                  onSubmit={handleSaveSubsidiary}
+                                  className="mt-2.5 shrink-0 overflow-hidden rounded-lg border border-gray-300 bg-white p-4 shadow-2xs"
+                                >
+                                  <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-12">
+                                    <div className="sm:col-span-7">
+                                      <label className="text-xs font-medium text-zinc-700">
+                                        Naam dochteronderneming
+                                      </label>
+                                      <Input
+                                        type="text"
+                                        required
+                                        autoFocus
+                                        value={newSub.naam}
+                                        onChange={(e) =>
+                                          setNewSub((prev) => ({
+                                            ...prev,
+                                            naam: e.target.value,
+                                          }))
+                                        }
+                                        placeholder="Bijv. EcoSolutions B.V."
+                                        className="mt-1.5 h-9 bg-white text-sm!"
+                                      />
+                                    </div>
+
+                                    <div className="sm:col-span-5">
+                                      <label className="text-xs font-medium text-zinc-700">
+                                        Vestigingsland
+                                      </label>
+                                      <div className="mt-1.5">
+                                        <CountrySelect
+                                          id="sub-land"
+                                          value={newSub.land}
+                                          onChange={(land) =>
+                                            setNewSub((prev) => ({
+                                              ...prev,
+                                              land,
+                                            }))
+                                          }
+                                          className="h-9! px-3 text-sm!"
+                                        />
+                                      </div>
+                                    </div>
+
+                                    <div className="sm:col-span-5">
+                                      <label className="text-xs font-medium text-zinc-700">
+                                        Straat en huisnr.
+                                      </label>
+                                      <Input
+                                        type="text"
+                                        required
+                                        value={newSub.adres}
+                                        onChange={(e) =>
+                                          setNewSub((prev) => ({
+                                            ...prev,
+                                            adres: e.target.value,
+                                          }))
+                                        }
+                                        placeholder="Kerkstraat 12"
+                                        className="mt-1.5 h-9 bg-white text-sm!"
+                                      />
+                                    </div>
+
+                                    <div className="sm:col-span-3">
+                                      <label className="text-xs font-medium text-zinc-700">
+                                        Postcode
+                                      </label>
+                                      <Input
+                                        type="text"
+                                        required
+                                        value={newSub.postcode}
+                                        onChange={(e) =>
+                                          setNewSub((prev) => ({
+                                            ...prev,
+                                            postcode: e.target.value,
+                                          }))
+                                        }
+                                        placeholder="1234 AB"
+                                        className="mt-1.5 h-9 bg-white text-sm!"
+                                      />
+                                    </div>
+
+                                    <div className="sm:col-span-4">
+                                      <label className="text-xs font-medium text-zinc-700">
+                                        Plaats
+                                      </label>
+                                      <Input
+                                        type="text"
+                                        required
+                                        value={newSub.plaats}
+                                        onChange={(e) =>
+                                          setNewSub((prev) => ({
+                                            ...prev,
+                                            plaats: e.target.value,
+                                          }))
+                                        }
+                                        placeholder="Arnhem"
+                                        className="mt-1.5 h-9 bg-white text-sm!"
+                                      />
+                                    </div>
+                                  </div>
+
+                                  <div className="mt-4 flex items-center justify-between gap-3">
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="sm"
+                                      onClick={closeSubForm}
+                                    >
+                                      Annuleren
+                                    </Button>
+                                    <Button
+                                      type="submit"
+                                      size="sm"
+                                      disabled={!isSubValid}
+                                    >
+                                      {editingSubId ? "Opslaan" : "Toevoegen"}
+                                    </Button>
+                                  </div>
+                                </motion.form>
+                              )}
+                            </AnimatePresence>
+
+                            <div className="mt-3 flex min-h-0 flex-1 flex-col">
+                              {!isAddingSub && (
+                                <button
+                                  type="button"
+                                  onClick={handleStartAddSubsidiary}
+                                  className="group mb-2.5 flex w-full shrink-0 items-center gap-3 rounded-lg border border-dashed border-gray-300 bg-white/70 px-3.5 py-2.5 text-left transition-colors hover:border-zinc-400 hover:bg-white"
+                                >
+                                  <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-gray-100 text-zinc-700 transition-colors group-hover:bg-primary group-hover:text-white">
+                                    <Plus className="size-4" />
+                                  </span>
+                                  <div className="min-w-0">
+                                    <p className="text-sm font-medium text-zinc-900">
+                                      Dochteronderneming toevoegen
+                                    </p>
+                                    <p className="truncate text-xs text-muted-foreground">
+                                      {formData.dochterondernemingen.length === 0
+                                        ? "Voeg entiteiten toe die worden meegeconsolideerd"
+                                        : "Nog een entiteit toevoegen"}
+                                    </p>
+                                  </div>
+                                </button>
+                              )}
+
+                              <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
+                                {formData.dochterondernemingen.map((sub) => {
+                                  const isEditing = editingSubId === sub.id;
+                                  const landCode =
+                                    LAND_NAAR_CODE[sub.land] ?? sub.land;
+                                  return (
+                                    <div
+                                      key={sub.id}
+                                      onClick={() =>
+                                        handleStartEditSubsidiary(sub)
+                                      }
+                                      className={`flex cursor-pointer items-center gap-4 rounded-lg border px-3.5 py-2.5 shadow-2xs transition-colors ${
+                                        isEditing
+                                          ? "border-zinc-900 bg-white ring-1 ring-zinc-900/10"
+                                          : "border-gray-200 bg-white hover:border-gray-300"
+                                      }`}
+                                    >
+                                      <span className="min-w-0 flex-1 truncate font-medium text-zinc-900">
+                                        {sub.naam}
+                                      </span>
+
+                                      <span className="hidden shrink-0 truncate text-xs text-muted-foreground sm:block">
+                                        {sub.plaats}, {landCode}
+                                      </span>
+
+                                      <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="icon"
+                                        aria-label={`${sub.naam} verwijderen`}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          handleRemoveSubsidiary(sub.id);
+                                        }}
+                                        className="-mr-1.5 size-8 shrink-0 text-muted-foreground hover:text-red-600"
+                                      >
+                                        <Trash2 className="size-4" />
+                                      </Button>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          </motion.div>
+                        ) : (
+                          <motion.div
+                            key="individueel"
+                            initial={{ opacity: 0, y: 6 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: -6 }}
+                            transition={{ duration: 0.15 }}
+                            className="mt-4 rounded-lg border border-gray-200 bg-white/70 p-4 text-sm text-zinc-600"
+                          >
+                            U rapporteert op <strong className="font-medium text-zinc-900">individuele basis</strong>.
+                            Alleen de gegevens van{" "}
+                            <span className="font-medium text-zinc-900">
+                              {formData.handelsnaam || "deze onderneming"}
+                            </span>{" "}
+                            worden meegenomen in de duurzaamheidsrapportage.
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+                    </div>
+
+                    <div className="flex min-h-0 flex-col gap-4 lg:gap-5">
+                      <div className={`${CARD} shrink-0`}>
                         <div className={CARD_TITLE}>Omvang</div>
                         <FieldGroup className={GRID}>
                           <Field>
@@ -1261,10 +1681,13 @@ export default function Start() {
                             <InputGroup className="h-11 bg-white">
                               <InputGroupInput
                                 id="fte"
+                                name="fte"
                                 type="number"
                                 step={0.1}
                                 min={0}
-                                placeholder="Bijv. 12"                               
+                                value={formData.fte}
+                                onChange={handleChange}
+                                placeholder="Bijv. 12"
                                 className="text-base! text-zinc-900"
                               />
                               <InputGroupAddon>
@@ -1275,20 +1698,19 @@ export default function Start() {
                         </FieldGroup>
                       </div>
 
-                      <div className={`${CARD} flex flex-1 flex-col`}>
+                      <div className={`${CARD} flex min-h-0 flex-1 flex-col`}>
                         <div className={CARD_TITLE}>Certificeringen</div>
-                        <div className="mt-4 text-sm text-muted-foreground">
-                          Cert1, Cert2, Cert3
-                        </div>
                       </div>
                     </div>
+                  </div>
+                )}
 
-                    <div className={`${CARD} flex flex-col`}>
-                      <div className={CARD_TITLE}>Locaties</div>
-                      <p className="mt-2 text-sm text-muted-foreground">
-                        Hoofdvestiging en eventuele nevenvestigingen
-                      </p>
-                    </div>
+                {step === 3 && (
+                  <div className={`${CARD} flex flex-1 flex-col`}>
+                    <div className={CARD_TITLE}>Locaties</div>
+                    <p className="mt-2 text-sm text-muted-foreground">
+                      Hoofdvestiging en eventuele nevenvestigingen
+                    </p>
                   </div>
                 )}
               </motion.div>
@@ -1299,7 +1721,7 @@ export default function Start() {
                 <Button
                   variant="outline"
                   className="h-12 gap-2 px-5 text-base! active:scale-[0.97] sm:px-6"
-                  onClick={() => goTo(1)}
+                  onClick={() => goTo((step - 1) as Step)}
                 >
                   <ArrowLeft className="size-5!" />
                   Vorige stap
@@ -1315,9 +1737,9 @@ export default function Start() {
                 disabled={isFinishing}
                 onClick={() => {
                   if (step === 1) {
-                    if (validateStep1()) {
-                      goTo(2);
-                    }
+                    if (validateStep1()) goTo(2);
+                  } else if (step === 2) {
+                    goTo(3);
                   } else {
                     handleFinish();
                   }
@@ -1325,14 +1747,14 @@ export default function Start() {
               >
                 <AnimatePresence mode="wait" initial={false}>
                   <motion.span
-                    key={step === 1 ? "next" : isFinishing ? "saved" : "finish"}
+                    key={step < 3 ? "next" : isFinishing ? "saved" : "finish"}
                     className="flex items-center justify-center gap-2"
                     initial={{ opacity: 0, y: 6 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -6 }}
                     transition={{ duration: 0.15 }}
                   >
-                    {step === 1 ? (
+                    {step < 3 ? (
                       <>
                         Volgende stap
                         <ArrowRight className="size-5! transition-transform group-hover:translate-x-0.5" />
