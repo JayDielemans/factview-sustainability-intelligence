@@ -10,11 +10,6 @@ import {
   type Variants,
 } from "motion/react";
 import { Input } from "@/components/ui/input";
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupInput,
-} from "@/components/ui/input-group";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -28,7 +23,6 @@ import {
   ChevronDown,
   ChevronRight,
   X,
-  User,
   Info,
   Plus,
   Trash2,
@@ -84,6 +78,7 @@ const KVK_RECHTSVORMEN = [
 const ADRES_REGEX = /^[A-Za-zÀ-ÿ0-9'’.\-\s]{2,}\s+\d+[A-Za-z0-9\-\s/]*$/;
 const NL_POSTCODE_REGEX = /^[1-9][0-9]{3}\s?[A-Za-z]{2}$/;
 const INTL_POSTCODE_REGEX = /^[A-Za-z0-9\-\s]{3,10}$/;
+const NL_KVK_REGEX = /^[0-9]{8}$/;
 
 function isValidFieldValue(
   key: keyof CompanyForm,
@@ -91,6 +86,15 @@ function isValidFieldValue(
   form: CompanyForm
 ): boolean {
   const trimmed = value.trim();
+
+  if (key === "registratieNummer") {
+    if (!trimmed) return form.vestigingsland !== "Nederland";
+    if (form.vestigingsland === "Nederland") {
+      return NL_KVK_REGEX.test(trimmed);
+    }
+    return true;
+  }
+
   if (!trimmed) return false;
 
   if (key === "adres") {
@@ -121,7 +125,7 @@ function normalizeRechtsvorm(raw?: string): string {
   if (lower.includes("stichting")) return "Stichting";
   if (lower.includes("vereniging") || lower.includes("eigenaars") || lower === "vve")
     return "Vereniging";
-  if (lower.includes("coöperatie") || lower.includes("cooperatie"))
+  if (lower.includes("coöperatie") || lower === "cooperatie")
     return "Coöperatie";
 
   const exactMatch = KVK_RECHTSVORMEN.find(
@@ -383,6 +387,7 @@ const NACE_CATEGORIES: NaceCategory[] = [
 type Step = 1 | 2 | 3;
 type SearchStatus = "idle" | "loading" | "success";
 type RapportageBasis = "individueel" | "geconsolideerd";
+type CertificatenStatus = "geen" | "wel";
 
 type Dochteronderneming = {
   id: string;
@@ -395,6 +400,7 @@ type Dochteronderneming = {
 
 type CompanyForm = {
   handelsnaam: string;
+  registratieNummer: string;
   rechtsvorm: string;
   naceCode: string;
   adres: string;
@@ -404,12 +410,14 @@ type CompanyForm = {
   fte: string;
   rapportageBasis: RapportageBasis;
   dochterondernemingen: Dochteronderneming[];
+  certificatenStatus: CertificatenStatus;
 };
 
 type FormErrors = Partial<Record<keyof CompanyForm, boolean>>;
 
 const EMPTY_FORM: CompanyForm = {
   handelsnaam: "",
+  registratieNummer: "",
   rechtsvorm: "",
   naceCode: "",
   adres: "",
@@ -419,6 +427,7 @@ const EMPTY_FORM: CompanyForm = {
   fte: "",
   rapportageBasis: "individueel",
   dochterondernemingen: [],
+  certificatenStatus: "geen",
 };
 
 const EMPTY_SUBSIDIARY: Omit<Dochteronderneming, "id"> = {
@@ -432,6 +441,7 @@ const EMPTY_SUBSIDIARY: Omit<Dochteronderneming, "id"> = {
 const REQUIRED_STEP1_FIELDS: (keyof Pick<
   CompanyForm,
   | "handelsnaam"
+  | "registratieNummer"
   | "rechtsvorm"
   | "naceCode"
   | "adres"
@@ -440,6 +450,7 @@ const REQUIRED_STEP1_FIELDS: (keyof Pick<
   | "vestigingsland"
 >)[] = [
   "handelsnaam",
+  "registratieNummer",
   "rechtsvorm",
   "naceCode",
   "adres",
@@ -450,6 +461,7 @@ const REQUIRED_STEP1_FIELDS: (keyof Pick<
 
 const KVK_FIELDS = [
   "handelsnaam",
+  "registratieNummer",
   "rechtsvorm",
   "naceCode",
   "adres",
@@ -461,8 +473,8 @@ const AUTOFILL_FIELDS = [...KVK_FIELDS, "vestigingsland"] as const;
 
 const STEPS = [
   { id: 1, label: "Bedrijfsgegevens" },
-  { id: 2, label: "Structuur & Labels" },
-  { id: 3, label: "Locaties" },
+  { id: 2, label: "Structuur & Certificaten" },
+  { id: 3, label: "Vestigingen" },
 ] as const;
 
 const stepVariants: Variants = {
@@ -893,6 +905,7 @@ export default function Start() {
       const nextForm: CompanyForm = {
         ...formData,
         handelsnaam: data.handelsnaam ?? "",
+        registratieNummer: data.registratieNummer ?? "",
         rechtsvorm: normalizeRechtsvorm(data.rechtsvorm),
         naceCode: Array.isArray(data.naceCode)
           ? data.naceCode.join(", ")
@@ -1178,8 +1191,8 @@ export default function Start() {
                     <div className="grid flex-1 grid-cols-1 gap-4 lg:grid-cols-2 lg:gap-5">
                       <div className={`${CARD} flex flex-col`}>
                         <div className={CARD_TITLE}>Bedrijfsgegevens</div>
-                        <FieldGroup className={GRID}>
-                          <Field>
+                        <FieldGroup className={`${GRID} sm:grid-cols-2`}>
+                          <Field className="sm:col-span-2">
                             <FieldLabel htmlFor="handelsnaam" className={LABEL}>
                               Statutaire naam / Handelsnaam
                             </FieldLabel>
@@ -1190,7 +1203,7 @@ export default function Start() {
                               value={formData.handelsnaam}
                               onChange={handleChange}
                               aria-invalid={!!formErrors.handelsnaam}
-                              placeholder="Bijv. Bakkerij Jansen B.V."
+                              placeholder="Bijv. Factview"
                               className={`${FIELD} ${fieldStyle("handelsnaam")}`}
                               required
                             />
@@ -1240,6 +1253,26 @@ export default function Start() {
                           </Field>
 
                           <Field>
+                            <FieldLabel
+                              htmlFor="registratieNummer"
+                              className={LABEL}
+                            >
+                              Registratienummer
+                            </FieldLabel>
+                            <Input
+                              key={`registratieNummer-${fillKey}`}
+                              id="registratieNummer"
+                              name="registratieNummer"
+                              value={formData.registratieNummer}
+                              onChange={handleChange}
+                              aria-invalid={!!formErrors.registratieNummer}
+                              placeholder="Bijv. 01234567"
+                              className={`${FIELD} ${fieldStyle("registratieNummer")}`}
+                              required={formData.vestigingsland === "Nederland"}
+                            />
+                          </Field>
+
+                          <Field className="sm:col-span-2">
                             <FieldLabel htmlFor="naceCode" className={LABEL}>
                               NACE-code(s)
                             </FieldLabel>
@@ -1343,6 +1376,15 @@ export default function Start() {
                                 ) {
                                   clearFieldError("postcode");
                                 }
+                                if (
+                                  isValidFieldValue(
+                                    "registratieNummer",
+                                    formData.registratieNummer,
+                                    nextForm
+                                  )
+                                ) {
+                                  clearFieldError("registratieNummer");
+                                }
                               }}
                               className={fieldStyle("vestigingsland")}
                             />
@@ -1356,60 +1398,58 @@ export default function Start() {
                 {step === 2 && (
                   <div className="grid flex-1 grid-cols-1 gap-4 lg:min-h-0 lg:grid-cols-2 lg:grid-rows-[minmax(0,1fr)] lg:gap-5">
                     <div className={`${CARD} flex min-h-0 flex-col`}>
-                      <div className="shrink-0">
+                      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
                         <h2 className={CARD_TITLE}>Consolidatie</h2>
-                        <div className="mt-4 mb-2">
-                          <div
-                            role="radiogroup"
-                            aria-label="Basis van rapportage"
-                            className="grid grid-cols-2 rounded-lg border border-gray-300 bg-gray-200/80 p-1"
-                          >
-                            {(
-                              [
-                                { id: "individueel", label: "Individueel" },
-                                { id: "geconsolideerd", label: "Geconsolideerd" },
-                              ] as const
-                            ).map((option) => {
-                              const active = formData.rapportageBasis === option.id;
-                              return (
-                                <button
-                                  key={option.id}
-                                  type="button"
-                                  role="radio"
-                                  aria-checked={active}
-                                  onClick={() => {
-                                    setFormData((prev) => ({
-                                      ...prev,
-                                      rapportageBasis: option.id,
-                                    }));
-                                    if (option.id === "individueel") {
-                                      closeSubForm();
-                                    }
-                                  }}
-                                  className={`relative flex h-10 items-center justify-center rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                                    active
-                                      ? "text-white"
-                                      : "text-zinc-600 hover:text-zinc-900"
-                                  }`}
-                                >
-                                  {active && (
-                                    <motion.div
-                                      layoutId="rapportageBasisPill"
-                                      transition={{
-                                        type: "spring",
-                                        stiffness: 420,
-                                        damping: 32,
-                                      }}
-                                      className="absolute inset-0 rounded-md bg-primary shadow-xs"
-                                    />
-                                  )}
-                                  <span className="relative z-10">
-                                    {option.label}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
+                        <div
+                          role="radiogroup"
+                          aria-label="Basis van rapportage"
+                          className="inline-grid grid-cols-2 rounded-lg border border-gray-300 bg-gray-200/80 p-1"
+                        >
+                          {(
+                            [
+                              { id: "individueel", label: "Individueel" },
+                              { id: "geconsolideerd", label: "Geconsolideerd" },
+                            ] as const
+                          ).map((option) => {
+                            const active = formData.rapportageBasis === option.id;
+                            return (
+                              <button
+                                key={option.id}
+                                type="button"
+                                role="radio"
+                                aria-checked={active}
+                                onClick={() => {
+                                  setFormData((prev) => ({
+                                    ...prev,
+                                    rapportageBasis: option.id,
+                                  }));
+                                  if (option.id === "individueel") {
+                                    closeSubForm();
+                                  }
+                                }}
+                                className={`relative flex h-8.5 items-center justify-center rounded-md px-3.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                                  active
+                                    ? "text-white"
+                                    : "text-zinc-600 hover:text-zinc-900"
+                                }`}
+                              >
+                                {active && (
+                                  <motion.div
+                                    layoutId="rapportageBasisPill"
+                                    transition={{
+                                      type: "spring",
+                                      stiffness: 420,
+                                      damping: 32,
+                                    }}
+                                    className="absolute inset-0 rounded-md bg-primary shadow-xs"
+                                  />
+                                )}
+                                <span className="relative z-10 whitespace-nowrap">
+                                  {option.label}
+                                </span>
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
 
@@ -1421,7 +1461,7 @@ export default function Start() {
                             animate={{ opacity: 1, y: 0 }}
                             exit={{ opacity: 0, y: -6 }}
                             transition={{ duration: 0.2 }}
-                            className="mt-3 flex min-h-0 flex-1 flex-col"
+                            className="mt-4 flex min-h-0 flex-1 flex-col"
                           >
                             <div className="flex shrink-0 items-center justify-between">
                               <span className={LABEL}>
@@ -1460,7 +1500,7 @@ export default function Start() {
                                             naam: e.target.value,
                                           }))
                                         }
-                                        placeholder="Bijv. EcoSolutions B.V."
+                                        placeholder="Bijv. Factview"
                                         className="mt-1.5 h-9 bg-white text-sm!"
                                       />
                                     </div>
@@ -1486,7 +1526,7 @@ export default function Start() {
 
                                     <div className="sm:col-span-5">
                                       <label className="text-xs font-medium text-zinc-700">
-                                        Straat en huisnr.
+                                        Straat en huisnummer
                                       </label>
                                       <Input
                                         type="text"
@@ -1498,7 +1538,7 @@ export default function Start() {
                                             adres: e.target.value,
                                           }))
                                         }
-                                        placeholder="Kerkstraat 12"
+                                        placeholder="Bijv. Kerkstraat 12"
                                         className="mt-1.5 h-9 bg-white text-sm!"
                                       />
                                     </div>
@@ -1536,13 +1576,13 @@ export default function Start() {
                                             plaats: e.target.value,
                                           }))
                                         }
-                                        placeholder="Arnhem"
+                                        placeholder="Bijv. Arnhem"
                                         className="mt-1.5 h-9 bg-white text-sm!"
                                       />
                                     </div>
                                   </div>
 
-                                  <div className="mt-4 flex items-center justify-between gap-3">
+                                  <div className="mt-8 flex items-center justify-between gap-3">
                                     <Button
                                       type="button"
                                       variant="ghost"
@@ -1607,7 +1647,7 @@ export default function Start() {
                                         {sub.naam}
                                       </span>
 
-                                      <span className="hidden shrink-0 truncate text-xs text-muted-foreground sm:block">
+                                      <span className="shrink-0 truncate text-xs text-muted-foreground">
                                         {sub.plaats}, {landCode}
                                       </span>
 
@@ -1637,14 +1677,30 @@ export default function Start() {
                             animate={{ opacity: 1, y: 0 }}
                             exit={{ opacity: 0, y: -6 }}
                             transition={{ duration: 0.15 }}
-                            className="mt-4 rounded-lg border border-gray-200 bg-white/70 p-4 text-sm text-zinc-600"
+                            className="mt-4 space-y-3 rounded-lg border border-gray-200 bg-white/80 p-5 text-sm leading-relaxed text-zinc-600"
                           >
-                            U rapporteert op <strong className="font-medium text-zinc-900">individuele basis</strong>.
-                            Alleen de gegevens van{" "}
-                            <span className="font-medium text-zinc-900">
-                              {formData.handelsnaam || "deze onderneming"}
-                            </span>{" "}
-                            worden meegenomen in de duurzaamheidsrapportage.
+                            <p>
+                              U rapporteert op{" "}
+                              <strong className="font-medium text-zinc-900">
+                                individuele basis
+                              </strong>
+                              . Alleen de gegevens van{" "}
+                              <span className="font-medium text-zinc-900">
+                                {formData.handelsnaam || "deze onderneming"}
+                              </span>{" "}
+                              worden meegenomen in de duurzaamheidsrapportage.
+                            </p>
+                            <p>
+                              Rapporteert{" "}
+                              <span className="font-medium text-zinc-900">
+                                {formData.handelsnaam || "deze onderneming"}
+                              </span>{" "}
+                              voor een gehele groep? Kies dan hierboven voor de optie{" "}
+                              <strong className="font-medium text-zinc-900">
+                                geconsolideerd
+                              </strong>{" "}
+                              en voeg de dochterondernemingen toe.
+                            </p>
                           </motion.div>
                         )}
                       </AnimatePresence>
@@ -1652,10 +1708,10 @@ export default function Start() {
 
                     <div className="flex min-h-0 flex-col gap-4 lg:gap-5">
                       <div className={`${CARD} shrink-0`}>
-                        <div className={CARD_TITLE}>Omvang</div>
-                        <FieldGroup className={GRID}>
-                          <Field>
-                            <div className="flex items-center gap-1.5">
+                        <div className="flex items-center justify-between gap-4">
+                          <div className="min-w-0">
+                            <div className={CARD_TITLE}>Omvang</div>
+                            <div className="mt-2 flex items-center gap-1.5">
                               <FieldLabel htmlFor="fte" className={LABEL}>
                                 Aantal medewerkers (fte)
                               </FieldLabel>
@@ -1678,28 +1734,97 @@ export default function Start() {
                                 </PopoverContent>
                               </Popover>
                             </div>
-                            <InputGroup className="h-11 bg-white">
-                              <InputGroupInput
-                                id="fte"
-                                name="fte"
-                                type="number"
-                                step={0.1}
-                                min={0}
-                                value={formData.fte}
-                                onChange={handleChange}
-                                placeholder="Bijv. 12"
-                                className="text-base! text-zinc-900"
-                              />
-                              <InputGroupAddon>
-                                <User className="size-4 text-muted-foreground" />
-                              </InputGroupAddon>
-                            </InputGroup>
-                          </Field>
-                        </FieldGroup>
+                          </div>
+
+                          <Input
+                            id="fte"
+                            name="fte"
+                            type="number"
+                            step={0.1}
+                            min={0}
+                            value={formData.fte}
+                            onChange={handleChange}
+                            placeholder="0"
+                            className="h-16 w-36 shrink-0 rounded-xl bg-white px-4 text-center text-3xl! font-medium text-zinc-900 sm:w-44"
+                          />
+                        </div>
                       </div>
 
-                      <div className={`${CARD} flex min-h-0 flex-1 flex-col`}>
-                        <div className={CARD_TITLE}>Certificeringen</div>
+                      <div className={`${CARD} flex min-h-64 flex-1 flex-col lg:min-h-0`}>
+                        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
+                          <h2 className={CARD_TITLE}>Certificaten</h2>
+                          <div
+                            role="radiogroup"
+                            aria-label="Duurzaamheidscertificaten of labels"
+                            className="flex rounded-lg border border-gray-300 bg-gray-200/80 p-1"
+                          >
+                            {(
+                              [
+                                { id: "geen", label: "Niet van toepassing" },
+                                { id: "wel", label: "Meenemen" },
+                              ] as const
+                            ).map((option) => {
+                              const active =
+                                formData.certificatenStatus === option.id;
+                              return (
+                                <button
+                                  key={option.id}
+                                  type="button"
+                                  role="radio"
+                                  aria-checked={active}
+                                  onClick={() =>
+                                    setFormData((prev) => ({
+                                      ...prev,
+                                      certificatenStatus: option.id,
+                                    }))
+                                  }
+                                  className={`relative flex h-8.5 items-center justify-center rounded-md px-3.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                                    active
+                                      ? "text-white"
+                                      : "text-zinc-600 hover:text-zinc-900"
+                                  }`}
+                                >
+                                  {active && (
+                                    <motion.div
+                                      layoutId="certificatenStatusPill"
+                                      transition={{
+                                        type: "spring",
+                                        stiffness: 420,
+                                        damping: 32,
+                                      }}
+                                      className="absolute inset-0 rounded-md bg-primary shadow-xs"
+                                    />
+                                  )}
+                                  <span className="relative z-10 whitespace-nowrap">
+                                    {option.label}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <AnimatePresence mode="wait" initial={false}>
+                          {formData.certificatenStatus === "geen" && (
+                            <motion.div
+                              key="geen-certificaten"
+                              initial={{ opacity: 0, y: 6 }}
+                              animate={{ opacity: 1, y: 0 }}
+                              exit={{ opacity: 0, y: -6 }}
+                              transition={{ duration: 0.15 }}
+                              className="mt-4 space-y-3 rounded-lg border border-gray-200 bg-white/80 p-5 text-sm leading-relaxed text-zinc-600"
+                            >
+                              <p>
+                                Beschikt uw organisatie over certificeringen zoals ISO 14001, B Corp, FSC,
+                                EcoVadis of de CO2-Prestatieladder? Kies dan hierboven voor de optie{" "}
+                                <strong className="font-medium text-zinc-900">
+                                  meenemen
+                                </strong>{" "}
+                                om deze toe te voegen.
+                              </p>
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
                       </div>
                     </div>
                   </div>
@@ -1707,10 +1832,7 @@ export default function Start() {
 
                 {step === 3 && (
                   <div className={`${CARD} flex flex-1 flex-col`}>
-                    <div className={CARD_TITLE}>Locaties</div>
-                    <p className="mt-2 text-sm text-muted-foreground">
-                      Hoofdvestiging en eventuele nevenvestigingen
-                    </p>
+                    <div className={CARD_TITLE}>Vestigingen</div>
                   </div>
                 )}
               </motion.div>
