@@ -51,6 +51,10 @@ import type {
 import { KVK_RECHTSVORMEN, NACE_CATEGORIES } from "@/lib/company-data";
 import countries from "i18n-iso-countries";
 
+type Step2Errors = Partial<
+  Record<"fte" | "dochterondernemingen" | "certificaten", boolean>
+>;
+
 let idCounter = 0;
 function createId(prefix = "id"): string {
   idCounter += 1;
@@ -102,6 +106,13 @@ function isValidFieldValue(
       : INTL_POSTCODE_REGEX.test(trimmed);
   }
   return true;
+}
+
+function isValidFte(value: string | number): boolean {
+  const trimmed = String(value).trim();
+  if (trimmed === "") return false;
+  const num = Number(trimmed);
+  return !Number.isNaN(num) && num >= 0;
 }
 
 function normalizeRechtsvorm(raw?: string): string {
@@ -522,13 +533,14 @@ function NaceSelector({
   );
 }
 
-const CARD = "min-w-0 rounded-xl border border-gray-300 bg-gray-100 p-5 lg:p-6";
+const CARD_BASE = "min-w-0 rounded-xl border p-5 lg:p-6";
+const CARD = `${CARD_BASE} border-gray-300 bg-gray-100`;
 const CARD_TITLE = "font-display text-2xl lg:text-3xl";
 const LABEL = "text-sm font-medium text-zinc-700";
 const FIELD = "h-11 bg-white px-4 text-base!";
 const GRID = "mt-3 grid grid-cols-1 gap-3 lg:mt-4 lg:gap-4";
 const ERROR_STYLE =
-  "border-red-500 bg-red-50/40 focus-visible:border-red-500 focus-visible:ring-red-500/20";
+  "border-red-500 bg-red-50/40 focus-visible:border-red-500";
 
 export default function Start() {
   const router = useRouter();
@@ -542,6 +554,7 @@ export default function Start() {
   const [flashing, setFlashing] = useState(false);
   const [formData, setFormData] = useState<CompanyForm>(EMPTY_FORM);
   const [formErrors, setFormErrors] = useState<FormErrors>({});
+  const [step2Errors, setStep2Errors] = useState<Step2Errors>({});
   const [autoFilled, setAutoFilled] = useState<Set<string>>(new Set());
   const [searchScope, animateSearch] = useAnimate();
 
@@ -572,6 +585,15 @@ export default function Start() {
     });
   };
 
+  const clearStep2Error = (name: keyof Step2Errors) => {
+    setStep2Errors((prev) => {
+      if (!prev[name]) return prev;
+      const next = { ...prev };
+      delete next[name];
+      return next;
+    });
+  };
+
   const unmarkAutoFilled = (name: string) => {
     setAutoFilled((prev) => {
       if (!prev.has(name)) return prev;
@@ -587,6 +609,10 @@ export default function Start() {
     const nextForm = { ...formData, [name]: value };
     setFormData(nextForm);
     unmarkAutoFilled(name);
+    if (name === "fte") {
+      if (isValidFte(value)) clearStep2Error("fte");
+      return;
+    }
     if (isValidFieldValue(name, value, nextForm)) {
       clearFieldError(name);
     }
@@ -601,6 +627,29 @@ export default function Start() {
     }
     setFormErrors(nextErrors);
     return Object.keys(nextErrors).length === 0;
+  };
+
+  const validateStep2 = (): boolean => {
+    const next: Step2Errors = {};
+
+    if (!isValidFte(formData.fte)) {
+      next.fte = true;
+    }
+    if (
+      formData.rapportageBasis === "geconsolideerd" &&
+      formData.dochterondernemingen.length === 0
+    ) {
+      next.dochterondernemingen = true;
+    }
+    if (
+      formData.certificatenStatus === "wel" &&
+      formData.certificaten.length === 0
+    ) {
+      next.certificaten = true;
+    }
+
+    setStep2Errors(next);
+    return Object.keys(next).length === 0;
   };
 
   const handleKvkSearch = async (e: React.SyntheticEvent<HTMLFormElement>) => {
@@ -667,6 +716,7 @@ export default function Start() {
   const handleClear = () => {
     setFormData(EMPTY_FORM);
     setFormErrors({});
+    setStep2Errors({});
     setAutoFilled(new Set());
     setQuery("");
     setSearchError(false);
@@ -730,6 +780,7 @@ export default function Start() {
             ...prev.dochterondernemingen,
           ],
     }));
+    clearStep2Error("dochterondernemingen");
     closeSubForm();
   };
 
@@ -1141,6 +1192,7 @@ export default function Start() {
                                   }));
                                   if (option.id === "individueel") {
                                     closeSubForm();
+                                    clearStep2Error("dochterondernemingen");
                                   }
                                 }}
                                 className={`relative flex h-8.5 items-center justify-center rounded-md px-3.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
@@ -1177,18 +1229,24 @@ export default function Start() {
                             animate={{ opacity: 1, y: 0 }}
                             exit={{ opacity: 0, y: -6 }}
                             transition={{ duration: 0.2 }}
-                            className="mt-4 flex min-h-0 flex-1 flex-col"
+                            className="-mx-1 mt-4 flex min-h-0 flex-1 flex-col overflow-y-auto px-1"
                           >
-                            <div className="flex shrink-0 items-center justify-between">
-                              <span className={LABEL}>
-                                Dochterondernemingen
-                                {formData.dochterondernemingen.length > 0 && (
-                                  <span className="ml-1.5 font-normal text-muted-foreground">
-                                    ({formData.dochterondernemingen.length})
-                                  </span>
-                                )}
+                          <div className="flex min-h-6 items-center justify-between">
+                          <span className={LABEL}>
+                            Dochterondernemingen
+                            {formData.dochterondernemingen.length > 0 && (
+                              <span className="ml-1.5 font-normal text-muted-foreground">
+                                ({formData.dochterondernemingen.length})
                               </span>
-                            </div>
+                            )}
+                          </span>
+                        </div>
+
+                        {step2Errors.dochterondernemingen && (
+                          <p role="alert" className="mt-1 text-sm leading-5 text-red-600">
+                            Voeg minimaal één dochteronderneming toe, of kies voor Individueel.
+                          </p>
+                        )}
 
                             <AnimatePresence>
                               {isAddingSub && (
@@ -1321,25 +1379,32 @@ export default function Start() {
 
                             <div className="mt-3 flex min-h-0 flex-1 flex-col">
                               {!isAddingSub && (
-                                <button
-                                  type="button"
-                                  onClick={handleStartAddSubsidiary}
-                                  className="group mb-2.5 flex w-full shrink-0 items-center gap-3 rounded-lg border border-dashed border-gray-300 bg-white/70 px-3.5 py-2.5 text-left transition-colors hover:border-zinc-400 hover:bg-white"
-                                >
-                                  <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-gray-100 text-zinc-700 transition-colors group-hover:bg-primary group-hover:text-white">
-                                    <Plus className="size-4" />
-                                  </span>
-                                  <div className="min-w-0">
-                                    <p className="text-sm font-medium text-zinc-900">
-                                      Dochteronderneming toevoegen
-                                    </p>
-                                    <p className="truncate text-xs text-muted-foreground">
-                                      {formData.dochterondernemingen.length === 0
-                                        ? "Voeg entiteiten toe die worden meegeconsolideerd"
-                                        : "Nog een entiteit toevoegen"}
-                                    </p>
-                                  </div>
-                                </button>
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={handleStartAddSubsidiary}
+                                    aria-invalid={!!step2Errors.dochterondernemingen}
+                                    className={`group mb-2.5 flex w-full shrink-0 items-center gap-3 rounded-lg border border-dashed px-3.5 py-2.5 text-left transition-colors ${
+                                      step2Errors.dochterondernemingen
+                                        ? "border-red-500"
+                                        : "border-gray-300"
+                                    } bg-white/70 hover:border-zinc-400 hover:bg-white`}
+                                  >
+                                    <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-gray-100 text-zinc-700 transition-colors group-hover:bg-primary group-hover:text-white">
+                                      <Plus className="size-4" />
+                                    </span>
+                                    <div className="min-w-0">
+                                      <p className="text-sm font-medium text-zinc-900">
+                                        Dochteronderneming toevoegen
+                                      </p>
+                                      <p className="truncate text-xs text-muted-foreground">
+                                        {formData.dochterondernemingen.length === 0
+                                          ? "Voeg entiteiten toe die worden meegeconsolideerd"
+                                          : "Nog een entiteit toevoegen"}
+                                      </p>
+                                    </div>
+                                  </button>
+                                </>
                               )}
 
                               <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
@@ -1393,7 +1458,7 @@ export default function Start() {
                             animate={{ opacity: 1, y: 0 }}
                             exit={{ opacity: 0, y: -6 }}
                             transition={{ duration: 0.15 }}
-                            className="mt-4 space-y-3 rounded-lg border border-gray-200 bg-white/80 p-5 text-sm leading-relaxed text-zinc-600"
+                            className="mt-4 space-y-3 overflow-y-auto rounded-lg border border-gray-200 bg-white/80 p-5 text-sm leading-relaxed text-zinc-600"
                           >
                             <p>
                               U rapporteert op{" "}
@@ -1437,20 +1502,39 @@ export default function Start() {
                                   aria-label="Uitleg over FTE"
                                   className="inline-flex items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                                 >
-                                <Info className="size-4" />
+                                  <Info className="size-4" />
                                 </PopoverTrigger>
                                 <PopoverContent
                                   side="top"
                                   align="start"
                                   className="w-84 text-sm text-zinc-700"
                                 >
-                                 <p>Het totaal aantal <span className="font-bold">werknemers in loondienst</span> omgerekend naar <span className="font-bold">voltijdsequivalenten</span> (FTE), waarbij een volledige werkweek (bijv. 36 of 40 uur) telt als 1 FTE. Zzp’ers, uitzendkrachten, stagiairs en vrijwilligers tellen niet mee.</p>
+                                  <p>
+                                    Het totaal aantal{" "}
+                                    <span className="font-bold">
+                                      werknemers in loondienst
+                                    </span>{" "}
+                                    omgerekend naar{" "}
+                                    <span className="font-bold">
+                                      voltijdsequivalenten
+                                    </span>{" "}
+                                    (FTE), waarbij een volledige werkweek (bijv. 36
+                                    of 40 uur) telt als 1 FTE. Zzp’ers,
+                                    uitzendkrachten, stagiairs en vrijwilligers
+                                    tellen niet mee.
+                                  </p>
                                 </PopoverContent>
                               </Popover>
                             </div>
                           </div>
 
-                          <div className="relative flex h-16 w-36 shrink-0 items-center rounded-xl border border-input bg-white px-4 shadow-2xs focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50 sm:w-44">
+                          <div
+                            className={`relative flex h-16 w-36 shrink-0 items-center rounded-xl border px-4 shadow-2xs sm:w-44 ${
+                              step2Errors.fte
+                                ? "border-red-500 bg-red-50/40 focus-within:border-red-500 focus-within:ring-[3px] focus-within:ring-red-500/20"
+                                : "border-input bg-white focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50"
+                            }`}
+                          >
                             <input
                               id="fte"
                               name="fte"
@@ -1459,6 +1543,10 @@ export default function Start() {
                               min={0}
                               value={formData.fte}
                               onChange={handleChange}
+                              aria-invalid={!!step2Errors.fte}
+                              aria-describedby={
+                                step2Errors.fte ? "fte-error" : undefined
+                              }
                               className="w-full min-w-0 bg-transparent text-center text-3xl font-medium text-zinc-900 outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                             />
                             <span className="pointer-events-none ml-2 shrink-0 text-sm font-medium text-zinc-500 font-display">
@@ -1468,7 +1556,9 @@ export default function Start() {
                         </div>
                       </div>
 
-                      <div className={`${CARD} flex min-h-64 flex-1 flex-col lg:min-h-0`}>
+                      <div
+                        className={`${CARD_BASE} flex min-h-64 flex-1 flex-col lg:min-h-0 border-gray-300 bg-gray-100`}
+                      >
                         <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
                           <h2 className={CARD_TITLE}>Certificaten</h2>
                           <div
@@ -1490,12 +1580,15 @@ export default function Start() {
                                   type="button"
                                   role="radio"
                                   aria-checked={active}
-                                  onClick={() =>
+                                  onClick={() => {
                                     setFormData((prev) => ({
                                       ...prev,
                                       certificatenStatus: option.id,
-                                    }))
-                                  }
+                                    }));
+                                    if (option.id === "geen") {
+                                      clearStep2Error("certificaten");
+                                    }
+                                  }}
                                   className={`relative flex h-8.5 items-center justify-center rounded-md px-3.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                                     active
                                       ? "text-white"
@@ -1530,19 +1623,32 @@ export default function Start() {
                               animate={{ opacity: 1, y: 0 }}
                               exit={{ opacity: 0, y: -6 }}
                               transition={{ duration: 0.2 }}
-                              className="mt-4 flex min-h-0 flex-1 flex-col"
+                              className="-mx-1 mt-4 flex min-h-0 flex-1 flex-col overflow-y-auto px-1"
                             >
-                             <CertificateSection
+                              {step2Errors.certificaten && (
+                                <p
+                                  role="alert"
+                                  className="mb-3 shrink-0 text-sm text-red-600"
+                                >
+                                  Voeg minimaal één certificaat toe, of kies voor
+                                  Niet van toepassing.
+                                </p>
+                              )}
+                              <CertificateSection
                                 certificates={formData.certificaten}
-                                onChange={(certificaten) =>
+                                onChange={(certificaten) => {
                                   setFormData((prev) => ({
                                     ...prev,
                                     certificaten,
-                                  }))
-                                }
+                                  }));
+                                  if (certificaten.length > 0) {
+                                    clearStep2Error("certificaten");
+                                  }
+                                }}
                                 rapportageBasis={formData.rapportageBasis}
                                 companyName={formData.handelsnaam}
                                 subsidiaries={formData.dochterondernemingen}
+                                hasError={!!step2Errors.certificaten}
                               />
                             </motion.div>
                           ) : (
@@ -1552,7 +1658,7 @@ export default function Start() {
                               animate={{ opacity: 1, y: 0 }}
                               exit={{ opacity: 0, y: -6 }}
                               transition={{ duration: 0.15 }}
-                              className="mt-4 space-y-3 rounded-lg border border-gray-200 bg-white/80 p-5 text-sm leading-relaxed text-zinc-600"
+                              className="mt-4 space-y-3 overflow-y-auto rounded-lg border border-gray-200 bg-white/80 p-5 text-sm leading-relaxed text-zinc-600"
                             >
                               <p>
                                 Beschikt uw organisatie over duurzaamheidscertificaten, keurmerken of
@@ -1560,7 +1666,7 @@ export default function Start() {
                                 <strong className="font-medium text-zinc-900">meenemen</strong> om deze
                                 toe te voegen.
                               </p>
-                              <p className="text-xs text-muted-foreground">
+                              <p>
                                 Denk hierbij bijvoorbeeld aan ISO 14001, B Corp, FSC, EcoVadis of de{" "}
                                 <span className="whitespace-nowrap">CO2-Prestatieladder</span>.
                               </p>
@@ -1603,7 +1709,7 @@ export default function Start() {
                   if (step === 1) {
                     if (validateStep1()) goTo(2);
                   } else if (step === 2) {
-                    goTo(3);
+                    if (validateStep2()) goTo(3);
                   } else {
                     handleFinish();
                   }

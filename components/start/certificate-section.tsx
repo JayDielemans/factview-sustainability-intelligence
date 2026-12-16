@@ -1,3 +1,4 @@
+
 "use client";
 
 import { useState } from "react";
@@ -37,6 +38,7 @@ interface CertificateSectionProps {
   rapportageBasis: RapportageBasis;
   companyName?: string;
   subsidiaries: Dochteronderneming[];
+  hasError?: boolean;
 }
 
 interface DraftCertificate {
@@ -67,6 +69,7 @@ export function CertificateSection({
   rapportageBasis,
   companyName,
   subsidiaries,
+  hasError = false,
 }: CertificateSectionProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -464,7 +467,11 @@ export function CertificateSection({
           <button
             type="button"
             onClick={() => openNewForm()}
-            className="group mb-2.5 flex w-full shrink-0 items-center gap-3 rounded-lg border border-dashed border-gray-300 bg-white/70 px-3.5 py-2.5 text-left transition-colors hover:border-zinc-400 hover:bg-white"
+            className={`group mb-2.5 flex w-full shrink-0 items-center gap-3 rounded-lg border border-dashed px-3.5 py-2.5 text-left transition-colors ${
+              hasError
+                ? "border-red-500"
+                : "border-gray-300"
+            } bg-white/70 hover:border-zinc-400 hover:bg-white`}
           >
             <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-gray-100 text-zinc-700 transition-colors group-hover:bg-primary group-hover:text-white">
               <Plus className="size-4" />
