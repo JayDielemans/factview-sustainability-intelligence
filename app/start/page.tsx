@@ -50,6 +50,7 @@ import type {
 } from "@/types/start";
 import { KVK_RECHTSVORMEN, NACE_CATEGORIES } from "@/lib/company-data";
 import countries from "i18n-iso-countries";
+import { searchBusinessData } from "@/lib/providers/kvk";
 
 type Step2Errors = Partial<
   Record<"fte" | "dochterondernemingen" | "certificaten", boolean>
@@ -662,10 +663,8 @@ export default function Start() {
     setSearchError(false);
 
     try {
-      const res = await fetch(`/api/kvk?query=${encodeURIComponent(trimmed)}`);
-      if (!res.ok) throw new Error("not-found");
-
-      const data = await res.json();
+      
+      const data = await searchBusinessData(trimmed);
 
       const nextForm: CompanyForm = {
         ...formData,

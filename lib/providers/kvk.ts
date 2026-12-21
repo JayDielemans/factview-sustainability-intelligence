@@ -1,8 +1,10 @@
+"use server";
+
 import { getApiConfig, ApiProvider } from "@/types/providers";
 
 export async function searchBusinessData(query: string) {
 
-  // ToDo implement -> data is mocked
+  // Todo implementeren KVK call ipv mock
   const { endpoint, apiKey } = getApiConfig(ApiProvider.AzureOcr);
 
   await new Promise((resolve) => setTimeout(resolve, 500));

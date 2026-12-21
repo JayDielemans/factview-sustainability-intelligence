@@ -11,6 +11,17 @@ export const KVK_RECHTSVORMEN = [
   "Overige rechtsvorm",
 ] as const;
 
+export type NaceItem = {
+  code: string;
+  label: string;
+};
+
+export type NaceCategory = {
+  section: string;
+  title: string;
+  items: NaceItem[];
+};
+
 export const NACE_CATEGORIES: NaceCategory[] = [
   {
     section: "A",
