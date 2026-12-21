@@ -8,7 +8,7 @@ export default function Home() {
       {/* Subtiele achtergrondglow in Factview-groen */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -top-40 left-1/2 h-[500px] w-[800px] -translate-x-1/2 rounded-full bg-[#008F51]/[0.07] blur-3xl"
+        className="pointer-events-none absolute -top-40 left-1/2 h-125 w-200 -translate-x-1/2 rounded-full bg-[#008F51]/[0.07] blur-3xl"
       />
 
       <main className="relative px-6">

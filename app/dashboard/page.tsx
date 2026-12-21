@@ -186,7 +186,7 @@ export default function Dashboard() {
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const stopRequestedRef = useRef(false);
-  const uploadIntervalsRef = useRef>>(
+  const uploadIntervalsRef = useRef<Map<string, ReturnType<typeof setInterval>>>(
     new Map()
   );
 
@@ -725,7 +725,7 @@ export default function Dashboard() {
             : ""
         }`}
       >
-        <div className="flex min-h-[64px] items-center gap-3 px-4 py-3.5 sm:px-5">
+        <div className="flex min-h-16 items-center gap-3 px-4 py-3.5 sm:px-5">
           {isDraggable && (
             <div
               aria-label={`${item.file.name} verslepen`}
@@ -820,7 +820,7 @@ export default function Dashboard() {
                 className="hidden max-w-xs flex-wrap items-center justify-end gap-x-1 gap-y-0.5 text-right text-xs leading-snug text-emerald-800 sm:flex md:max-w-md"
               >
                 <span className="font-medium">Disclosures:</span>
-                <span className="break-words">{disclosuresText}</span>
+                <span className="wrap-break-word">{disclosuresText}</span>
               </div>
             )}
 
@@ -1023,7 +1023,7 @@ export default function Dashboard() {
 
           {/* Sync-banner met geanimeerde aftelklok */}
           {(syncCountdown !== null || syncStatus !== "idle" || syncError) && (
-            <div className="mt-6 flex flex-col gap-3 rounded-2xl border border-[#008F51]/30 bg-[#008F51]/[0.06] px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="mt-6 flex flex-col gap-3 rounded-2xl border border-[#008F51]/30 bg-[#008F51]/6 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-center gap-3">
                 {syncStatus === "syncing" && (
                   <Loader2 className="size-5 shrink-0 animate-spin text-[#008F51]" />
@@ -1074,7 +1074,7 @@ export default function Dashboard() {
 
           {/* Bestandenlijst (altijd zichtbaar) */}
           <div className="mt-8">
-            <div className="mb-4 flex min-h-[44px] items-start justify-between gap-3">
+            <div className="mb-4 flex min-h-11 items-start justify-between gap-3">
               <div>
                 <h2 className="text-lg font-semibold text-zinc-900">
                   Mijn documenten
