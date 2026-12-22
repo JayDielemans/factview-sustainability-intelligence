@@ -17,6 +17,7 @@ import {
   GripVertical,
   Eraser,
   Square,
+  Layers,
 } from "lucide-react";
 
 type ExtractedDatapoint = {
@@ -28,6 +29,7 @@ type ExtractedDatapoint = {
   page_number?: number;
   evidence?: string;
   confidence?: string;
+  fileName?: string;
 };
 
 type ApiAnalysisResult = {
@@ -66,6 +68,42 @@ type UploadedFile = {
 
 const PREMIUM_EASE = [0.22, 1, 0.36, 1] as const;
 const SYNC_SECONDS = 30;
+const SYNC_BANNER_DISMISS_MS = 8000;
+
+const VSME_STANDARD_BLOCKS: {
+  code: string;
+  label: string;
+  module: "B" | "C";
+}[] = [
+  { code: "B1", label: "Basis voor opstelling", module: "B" },
+  {
+    code: "B2",
+    label: "Praktijken, beleid en toekomstige initiatieven",
+    module: "B",
+  },
+  { code: "B3", label: "Energie en broeikasgassen", module: "B" },
+  { code: "B4", label: "Verontreiniging", module: "B" },
+  { code: "B5", label: "Biodiversiteit", module: "B" },
+  { code: "B6", label: "Water", module: "B" },
+  { code: "B7", label: "Circulaire economie en afval", module: "B" },
+  { code: "B8", label: "Eigen personeel", module: "B" },
+  { code: "B9", label: "Gezondheid en veiligheid", module: "B" },
+  {
+    code: "B10",
+    label: "Beloning en collectieve onderhandelingen",
+    module: "B",
+  },
+  { code: "B11", label: "Mensenrechten en anticorruptie", module: "B" },
+  { code: "C1", label: "Strategie en bedrijfsmodel", module: "C" },
+  { code: "C2", label: "Beschrijving praktijken en beleid", module: "C" },
+  { code: "C3", label: "Broeikasgasreductiedoelstellingen", module: "C" },
+  { code: "C4", label: "Klimaatrisico's", module: "C" },
+  { code: "C5", label: "Aanvullend eigen personeel", module: "C" },
+  { code: "C6", label: "Mensenrechtenbeleid en -incidenten", module: "C" },
+  { code: "C7", label: "Inkomsten uit controversiële sectoren", module: "C" },
+  { code: "C8", label: "Bestuur en toezicht", module: "C" },
+  { code: "C9", label: "Genderdiversiteit in bestuur", module: "C" },
+];
 
 function formatDatapointLabel(id: string): string {
   return id
@@ -122,9 +160,7 @@ function splitValueAndUnit(
     };
   }
 
-  const leadingCurrencyMatch = rawValue.match(
-    /^(€|\$|£)\s*(-?\d[\d\s.,]*)$/
-  );
+  const leadingCurrencyMatch = rawValue.match(/^(€|\$|£)\s*(-?\d[\d\s.,]*)$/);
   if (leadingCurrencyMatch) {
     return {
       value: leadingCurrencyMatch[2].trim(),
@@ -206,9 +242,19 @@ export default function Dashboard() {
   const [syncStatus, setSyncStatus] = useState<"idle" | "syncing" | "synced">(
     "idle"
   );
-  const [syncError, setSyncError] = useState<string | null>(null);
   const [stopNotice, setStopNotice] = useState<string | null>(null);
   const [insertShiftActive, setInsertShiftActive] = useState(false);
+
+  // Lokaal verzamelde Voluntary Standard data (blijft na verwerken van een ronde)
+  const [standardData, setStandardData] = useState<
+    Record<string, ExtractedDatapoint[]>
+  >({});
+  const [openModules, setOpenModules] = useState<{ B: boolean; C: boolean }>({
+    B: false,
+    C: false,
+  });
+  const [openBlocks, setOpenBlocks] = useState<Record<string, boolean>>({});
+  const [lastProcessedAt, setLastProcessedAt] = useState<string | null>(null);
 
   // State voor stabiel herschikken van de nog te lezen lijst
   const [draggedId, setDraggedId] = useState<string | null>(null);
@@ -216,13 +262,16 @@ export default function Dashboard() {
   const insertShiftTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(
     null
   );
+  const syncBannerTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
   const analyzedCounterRef = useRef(0);
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const stopRequestedRef = useRef(false);
-  const uploadIntervalsRef = useRef>>(
-    new Map()
-  );
+  const uploadIntervalsRef = useRef<
+    Map<string, ReturnType<typeof setInterval>>
+  >(new Map());
 
   const filesRef = useRef(files);
   filesRef.current = files;
@@ -255,6 +304,9 @@ export default function Dashboard() {
       abortControllerRef.current?.abort();
       if (insertShiftTimeoutRef.current) {
         clearTimeout(insertShiftTimeoutRef.current);
+      }
+      if (syncBannerTimeoutRef.current) {
+        clearTimeout(syncBannerTimeoutRef.current);
       }
     };
   }, [clearAllUploadIntervals]);
@@ -348,9 +400,11 @@ export default function Dashboard() {
         setInsertShiftActive(false);
       }, 450);
 
+      if (syncBannerTimeoutRef.current) {
+        clearTimeout(syncBannerTimeoutRef.current);
+      }
       setSyncCountdown(null);
       setSyncStatus("idle");
-      setSyncError(null);
       newFiles.forEach((f) => simulateUpload(f.id));
     },
     [files, isAnalyzing, simulateUpload]
@@ -403,7 +457,6 @@ export default function Dashboard() {
     setStopNotice(null);
     setSyncCountdown(null);
     setSyncStatus("idle");
-    setSyncError(null);
   };
 
   const toggleExpand = (id: string) => {
@@ -412,6 +465,14 @@ export default function Dashboard() {
         f.id === id ? { ...f, expanded: !f.expanded, isNew: false } : f
       )
     );
+  };
+
+  const toggleModule = (mod: "B" | "C") => {
+    setOpenModules((prev) => ({ ...prev, [mod]: !prev[mod] }));
+  };
+
+  const toggleBlock = (code: string) => {
+    setOpenBlocks((prev) => ({ ...prev, [code]: !prev[code] }));
   };
 
   const stopAnalysis = useCallback(() => {
@@ -433,7 +494,6 @@ export default function Dashboard() {
     setStopNotice(null);
     setSyncCountdown(null);
     setSyncStatus("idle");
-    setSyncError(null);
 
     let activeItemId: string | null = null;
     let stepTimers: ReturnType<typeof setTimeout>[] = [];
@@ -470,7 +530,10 @@ export default function Dashboard() {
             setFiles((prev) =>
               prev.map((f) =>
                 f.id === item.id && f.analysisStatus === "analyzing"
-                  ? { ...f, currentStep: "Bepalen of het document relevant is..." }
+                  ? {
+                      ...f,
+                      currentStep: "Bepalen of het document relevant is...",
+                    }
                   : f
               )
             );
@@ -604,58 +667,68 @@ export default function Dashboard() {
     }
   };
 
-  const triggerSync = useCallback(async () => {
+  // Verwerkt de ronde lokaal: verplaatst gevonden datapunten naar de Voluntary Standard-blokjes
+  // en verwijdert de verwerkte documenten uit de lijst.
+  const triggerSync = useCallback(() => {
     if (syncStatusRef.current === "syncing") return;
 
     setSyncCountdown(null);
     setSyncStatus("syncing");
-    setSyncError(null);
 
-    try {
-      const currentFiles = filesRef.current;
-      const currentRelevant = currentFiles.filter(
-        (f) => f.analysisStatus === "relevant"
-      );
-      const currentDatapoints = currentRelevant.flatMap((f) =>
-        f.datapoints.map((dp) => ({ ...dp, fileName: f.file.name }))
-      );
+    const currentFiles = filesRef.current;
+    const processedDocs = currentFiles.filter((f) =>
+      isProcessedStatus(f.analysisStatus)
+    );
 
-      const currentGrouped = currentDatapoints.reduce<
-        Record<string, (ExtractedDatapoint & { fileName: string })[]>
-      >((acc, item) => {
-        const code = item.disclosure || "ONBEKEND";
-        if (!acc[code]) acc[code] = [];
-        acc[code].push(item);
-        return acc;
-      }, {});
+    if (processedDocs.length > 0) {
+      const processedIds = new Set(processedDocs.map((d) => d.id));
 
-      const payload = {
-        syncedAt: new Date().toISOString(),
-        documents: currentRelevant.map((f) => ({
-          fileName: f.file.name,
-          disclosures: f.relevantDisclosures,
-          datapoints: f.datapoints,
-        })),
-        groupedDisclosures: currentGrouped,
-      };
-
-      const res = await fetch("/api/sync", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+      setStandardData((prev) => {
+        const next: Record<string, ExtractedDatapoint[]> = { ...prev };
+        for (const doc of processedDocs) {
+          for (const dp of doc.datapoints) {
+            const code = (dp.disclosure || "ONBEKEND").toUpperCase();
+            const existing = next[code] ?? [];
+            const entry: ExtractedDatapoint = {
+              ...dp,
+              disclosure: code,
+              fileName: doc.file.name,
+            };
+            const duplicate = existing.some(
+              (item) =>
+                item.fileName === entry.fileName &&
+                item.datapoint_id === entry.datapoint_id &&
+                String(item.value) === String(entry.value) &&
+                item.year === entry.year &&
+                item.page_number === entry.page_number
+            );
+            if (!duplicate) {
+              next[code] = sortDatapoints([...existing, entry]);
+            }
+          }
+        }
+        return next;
       });
 
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
-
-      setSyncStatus("synced");
-    } catch {
-      setSyncStatus("idle");
-      setSyncError(
-        "Synchronisatie mislukt. Klik op Nu synchroniseren om het opnieuw te proberen."
+      setFiles((prev) => prev.filter((f) => !processedIds.has(f.id)));
+      setLastProcessedAt(
+        new Date().toLocaleTimeString("nl-NL", {
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+        })
       );
     }
+
+    setSyncStatus("synced");
+    setHasStartedAnalysis(false);
+
+    if (syncBannerTimeoutRef.current) {
+      clearTimeout(syncBannerTimeoutRef.current);
+    }
+    syncBannerTimeoutRef.current = setTimeout(() => {
+      setSyncStatus("idle");
+    }, SYNC_BANNER_DISMISS_MS);
   }, []);
 
   useEffect(() => {
@@ -667,7 +740,9 @@ export default function Dashboard() {
     }
 
     const timeout = setTimeout(() => {
-      setSyncCountdown((prev) => (prev === null ? null : Math.max(0, prev - 1)));
+      setSyncCountdown((prev) =>
+        prev === null ? null : Math.max(0, prev - 1)
+      );
     }, 1000);
 
     return () => clearTimeout(timeout);
@@ -686,6 +761,286 @@ export default function Dashboard() {
   const showStartButton = readyCount > 0 || isAnalyzing;
   const showClearAllButton =
     !hasStartedAnalysis && !isAnalyzing && files.length > 0;
+
+  const extraCodes = Object.keys(standardData)
+    .filter(
+      (code) => !VSME_STANDARD_BLOCKS.some((block) => block.code === code)
+    )
+    .sort();
+
+  const moduleBBlocks = [
+    ...VSME_STANDARD_BLOCKS.filter((b) => b.module === "B"),
+    ...extraCodes.map((code) => ({
+      code,
+      label: "Overig onderdeel",
+      module: "B" as const,
+    })),
+  ];
+  const moduleCBlocks = VSME_STANDARD_BLOCKS.filter((b) => b.module === "C");
+
+  const renderFileDatapointsTable = (items: ExtractedDatapoint[]) => (
+    <div className="max-h-96 overflow-x-auto overflow-y-auto rounded-xl border border-zinc-200/90 bg-white">
+      <table className="w-full border-collapse text-left text-xs">
+        <thead className="sticky top-0 z-10 border-b border-zinc-200 bg-zinc-50 text-[11px] font-medium text-zinc-500">
+          <tr>
+            <th className="px-3 py-2 text-center">Onderdeel</th>
+            <th className="px-3 py-2">Gegeven</th>
+            <th className="px-3 py-2 text-right">Waarde</th>
+            <th className="px-3 py-2">Eenheid</th>
+            <th className="px-3 py-2">Jaar</th>
+            <th className="px-3 py-2">Paginanr</th>
+            <th className="px-3 py-2 text-left">Betrouwbaarheid</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-zinc-100">
+          {items.map((dp, idx) => {
+            const conf = formatConfidence(dp.confidence);
+            const { value: splitValue, unit: splitUnit } = splitValueAndUnit(
+              dp.value,
+              dp.unit
+            );
+            return (
+              <tr
+                key={`${dp.disclosure}-${dp.datapoint_id}-${idx}`}
+                className="hover:bg-zinc-50/70"
+              >
+                <td className="px-3 py-2.5 align-middle whitespace-nowrap">
+                  <div className="flex items-center justify-center">
+                    <span className="inline-flex size-8 items-center justify-center rounded-lg bg-[#008F51]/10 font-mono text-[11px] font-semibold leading-none text-[#008F51]">
+                      {dp.disclosure}
+                    </span>
+                  </div>
+                </td>
+                <td className="px-3 py-2.5 align-top">
+                  <p className="font-medium text-zinc-900">
+                    {formatDatapointLabel(dp.datapoint_id)}
+                  </p>
+                  {dp.evidence && (
+                    <p className="mt-1 flex items-start gap-1.5 text-[11px] leading-relaxed text-zinc-500">
+                      <Quote className="mt-0.5 size-3 shrink-0 text-[#008F51]/70" />
+                      <span className="italic">{dp.evidence}</span>
+                    </p>
+                  )}
+                </td>
+                <td className="px-3 py-2.5 align-top text-right font-semibold whitespace-nowrap tabular-nums text-zinc-950">
+                  {splitValue}
+                </td>
+                <td className="px-3 py-2.5 align-top whitespace-nowrap text-zinc-600">
+                  {splitUnit}
+                </td>
+                <td className="px-3 py-2.5 align-top whitespace-nowrap tabular-nums text-zinc-600">
+                  {dp.year ? String(dp.year) : "—"}
+                </td>
+                <td className="px-3 py-2.5 align-top whitespace-nowrap tabular-nums text-zinc-600">
+                  {dp.page_number ? String(dp.page_number) : "—"}
+                </td>
+                <td className="px-3 py-2.5 align-top text-left whitespace-nowrap">
+                  <span
+                    className={`rounded px-2 py-0.5 text-[11px] font-medium ${conf.className}`}
+                  >
+                    {conf.label}
+                  </span>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+
+  // Compacte kaart-weergave voor de uitgeklapte Voluntary Standard-blokjes
+  const renderStandardDatapointCards = (items: ExtractedDatapoint[]) => (
+    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+      {items.map((dp, idx) => {
+        const conf = formatConfidence(dp.confidence);
+        const { value: splitValue, unit: splitUnit } = splitValueAndUnit(
+          dp.value,
+          dp.unit
+        );
+        return (
+          <div
+            key={`${dp.disclosure}-${dp.datapoint_id}-${idx}`}
+            className="rounded-xl border border-zinc-200/90 bg-zinc-50/60 p-3.5"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="truncate text-xs font-semibold text-zinc-900">
+                  {formatDatapointLabel(dp.datapoint_id)}
+                </p>
+                {dp.fileName && (
+                  <p className="mt-0.5 truncate text-[11px] text-zinc-500">
+                    {dp.fileName}
+                  </p>
+                )}
+              </div>
+              <span
+                className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-medium ${conf.className}`}
+              >
+                {conf.label}
+              </span>
+            </div>
+
+            <div className="mt-2.5 flex flex-wrap items-baseline justify-between gap-2 border-t border-zinc-200/70 pt-2">
+              <div className="flex items-baseline gap-1.5">
+                <span className="font-mono text-sm font-bold tabular-nums text-zinc-950">
+                  {splitValue}
+                </span>
+                {splitUnit !== "—" && (
+                  <span className="text-[11px] font-medium text-zinc-600">
+                    {splitUnit}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2 whitespace-nowrap text-[11px] tabular-nums text-zinc-500">
+                <span>{dp.year ? String(dp.year) : "—"}</span>
+                <span>·</span>
+                <span>
+                  {dp.page_number ? `pag. ${dp.page_number}` : "pag. —"}
+                </span>
+              </div>
+            </div>
+
+            {dp.evidence && (
+              <p className="mt-2 flex items-start gap-1.5 text-[11px] leading-relaxed text-zinc-500">
+                <Quote className="mt-0.5 size-3 shrink-0 text-[#008F51]/70" />
+                <span className="italic">{dp.evidence}</span>
+              </p>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  const renderModuleSection = (
+    moduleKey: "B" | "C",
+    title: string,
+    blocks: { code: string; label: string; module: "B" | "C" }[]
+  ) => {
+    const isOpen = openModules[moduleKey];
+    const totalDatapoints = blocks.reduce(
+      (sum, b) => sum + (standardData[b.code]?.length ?? 0),
+      0
+    );
+
+    return (
+      <div className="rounded-2xl border border-zinc-200 bg-white shadow-xs">
+        <button
+          type="button"
+          onClick={() => toggleModule(moduleKey)}
+          className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left transition-colors hover:bg-zinc-50/70"
+        >
+          <div className="flex items-center gap-3">
+            <span className="inline-flex size-9 items-center justify-center rounded-xl bg-[#008F51]/12 font-mono text-sm font-bold text-[#008F51]">
+              {moduleKey}
+            </span>
+            <h3 className="text-sm font-semibold text-zinc-950">{title}</h3>
+          </div>
+
+          <div className="flex items-center gap-3">
+            {totalDatapoints > 0 && (
+              <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-900">
+                {formatDatapointsFound(totalDatapoints)}
+              </span>
+            )}
+            {isOpen ? (
+              <ChevronUp className="size-4 text-zinc-500" />
+            ) : (
+              <ChevronDown className="size-4 text-zinc-500" />
+            )}
+          </div>
+        </button>
+
+        <AnimatePresence initial={false}>
+          {isOpen && (
+            <motion.div
+              key={`module-${moduleKey}`}
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: "auto" }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.32, ease: PREMIUM_EASE }}
+              className="overflow-hidden border-t border-zinc-100"
+            >
+              <div className="grid grid-cols-1 gap-2.5 p-4 sm:grid-cols-2 sm:p-5 lg:grid-cols-3">
+                {blocks.map((block) => {
+                  const rows = standardData[block.code] ?? [];
+                  const isBlockOpen = Boolean(openBlocks[block.code]);
+                  const hasData = rows.length > 0;
+
+                  return (
+                    <div
+                      key={block.code}
+                      className={`overflow-hidden rounded-xl border bg-white transition-colors ${
+                        hasData ? "border-emerald-300/90" : "border-zinc-200"
+                      } ${isBlockOpen ? "sm:col-span-2 lg:col-span-3" : ""}`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => toggleBlock(block.code)}
+                        className="flex w-full items-center justify-between gap-2.5 px-3.5 py-3 text-left transition-colors hover:bg-zinc-50/80"
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <span
+                            className={`inline-flex size-8 shrink-0 items-center justify-center rounded-lg font-mono text-[11px] font-semibold leading-none ${
+                              hasData
+                                ? "bg-[#008F51]/12 text-[#008F51]"
+                                : "bg-zinc-100 text-zinc-500"
+                            }`}
+                          >
+                            {block.code}
+                          </span>
+                          <span className="truncate text-xs font-medium text-zinc-900">
+                            {block.label}
+                          </span>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-2">
+                          {hasData && (
+                            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-900">
+                              {rows.length}
+                            </span>
+                          )}
+                          {isBlockOpen ? (
+                            <ChevronUp className="size-3.5 text-zinc-500" />
+                          ) : (
+                            <ChevronDown className="size-3.5 text-zinc-500" />
+                          )}
+                        </div>
+                      </button>
+
+                      <AnimatePresence initial={false}>
+                        {isBlockOpen && (
+                          <motion.div
+                            key={`block-${block.code}`}
+                            initial={{ opacity: 0, height: 0 }}
+                            animate={{ opacity: 1, height: "auto" }}
+                            exit={{ opacity: 0, height: 0 }}
+                            transition={{ duration: 0.25, ease: PREMIUM_EASE }}
+                            className="overflow-hidden border-t border-zinc-100"
+                          >
+                            <div className="px-3.5 py-3">
+                              {hasData ? (
+                                renderStandardDatapointCards(rows)
+                              ) : (
+                                <p className="text-xs text-zinc-500">
+                                  Nog geen datapunten gevonden voor {block.code}.
+                                </p>
+                              )}
+                            </div>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+                    </div>
+                  );
+                })}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    );
+  };
 
   const getCardStyle = (status: UploadedFile["analysisStatus"]) => {
     switch (status) {
@@ -915,78 +1270,8 @@ export default function Dashboard() {
                   </p>
                 )}
 
-                {item.datapoints.length > 0 && (
-                  <div className="max-h-96 overflow-x-auto overflow-y-auto rounded-xl border border-zinc-200/90 bg-white">
-                    <table className="w-full border-collapse text-left text-xs">
-                      <thead className="sticky top-0 z-10 border-b border-zinc-200 bg-zinc-50 text-[11px] font-medium text-zinc-500">
-                        <tr>
-                          <th className="px-3 py-2 text-center">Onderdeel</th>
-                          <th className="px-3 py-2">Gegeven</th>
-                          <th className="px-3 py-2 text-right">Waarde</th>
-                          <th className="px-3 py-2">Eenheid</th>
-                          <th className="px-3 py-2">Jaar</th>
-                          <th className="px-3 py-2">Paginanr</th>
-                          <th className="px-3 py-2 text-left">
-                            Betrouwbaarheid
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-zinc-100">
-                        {item.datapoints.map((dp, idx) => {
-                          const conf = formatConfidence(dp.confidence);
-                          const { value: splitValue, unit: splitUnit } =
-                            splitValueAndUnit(dp.value, dp.unit);
-                          return (
-                            <tr
-                              key={`${item.id}-${dp.datapoint_id}-${idx}`}
-                              className="hover:bg-zinc-50/70"
-                            >
-                              <td className="px-3 py-2.5 align-middle whitespace-nowrap">
-                                <div className="flex items-center justify-center">
-                                  <span className="inline-flex size-8 items-center justify-center rounded-lg bg-[#008F51]/10 font-mono text-[11px] font-semibold leading-none text-[#008F51]">
-                                    {dp.disclosure}
-                                  </span>
-                                </div>
-                              </td>
-                              <td className="px-3 py-2.5 align-top">
-                                <p className="font-medium text-zinc-900">
-                                  {formatDatapointLabel(dp.datapoint_id)}
-                                </p>
-                                {dp.evidence && (
-                                  <p className="mt-1 flex items-start gap-1.5 text-[11px] leading-relaxed text-zinc-500">
-                                    <Quote className="mt-0.5 size-3 shrink-0 text-[#008F51]/70" />
-                                    <span className="italic">
-                                      {dp.evidence}
-                                    </span>
-                                  </p>
-                                )}
-                              </td>
-                              <td className="px-3 py-2.5 align-top text-right font-semibold whitespace-nowrap tabular-nums text-zinc-950">
-                                {splitValue}
-                              </td>
-                              <td className="px-3 py-2.5 align-top whitespace-nowrap text-zinc-600">
-                                {splitUnit}
-                              </td>
-                              <td className="px-3 py-2.5 align-top whitespace-nowrap tabular-nums text-zinc-600">
-                                {dp.year ? String(dp.year) : "—"}
-                              </td>
-                              <td className="px-3 py-2.5 align-top whitespace-nowrap tabular-nums text-zinc-600">
-                                {dp.page_number ? String(dp.page_number) : "—"}
-                              </td>
-                              <td className="px-3 py-2.5 align-top text-left whitespace-nowrap">
-                                <span
-                                  className={`rounded px-2 py-0.5 text-[11px] font-medium ${conf.className}`}
-                                >
-                                  {conf.label}
-                                </span>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
+                {item.datapoints.length > 0 &&
+                  renderFileDatapointsTable(item.datapoints)}
               </div>
             </motion.div>
           )}
@@ -1060,60 +1345,69 @@ export default function Dashboard() {
             </div>
           )}
 
-          {/* Sync-banner met geanimeerde aftelklok */}
-          {(syncCountdown !== null || syncStatus !== "idle" || syncError) && (
-            <div className="mt-6 flex flex-col gap-3 rounded-2xl border border-[#008F51]/30 bg-[#008F51]/6 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-center gap-3">
-                {syncStatus === "syncing" && (
-                  <Loader2 className="size-5 shrink-0 animate-spin text-[#008F51]" />
-                )}
-                <div className="flex flex-wrap items-center gap-1.5 text-sm font-medium text-zinc-900">
-                  {syncError ? (
-                    <span>{syncError}</span>
-                  ) : syncStatus === "synced" ? (
-                    <span>Resultaten zijn succesvol gesynchroniseerd.</span>
-                  ) : syncStatus === "syncing" ? (
-                    <span>Resultaten worden gesynchroniseerd...</span>
-                  ) : (
-                    <>
-                      <span>
-                        Analyse voltooid. Automatische synchronisatie start over
-                      </span>
-                      <span className="inline-flex items-center gap-1 rounded-md bg-[#008F51]/15 px-2 py-0.5 font-mono text-xs font-semibold text-[#007744]">
-                        <span className="relative inline-flex h-4 min-w-5 items-center justify-center overflow-hidden">
-                          <AnimatePresence mode="popLayout" initial={false}>
-                            <motion.span
-                              key={syncCountdown}
-                              initial={{ y: -10, opacity: 0 }}
-                              animate={{ y: 0, opacity: 1 }}
-                              exit={{ y: 10, opacity: 0 }}
-                              transition={{ duration: 0.28, ease: PREMIUM_EASE }}
-                              className="tabular-nums leading-none"
-                            >
-                              {syncCountdown}
-                            </motion.span>
-                          </AnimatePresence>
-                        </span>
+          {/* Sync-banner met geanimeerde aftelklok en automatische verdwijning na verwerking */}
+          <AnimatePresence initial={false}>
+            {(syncCountdown !== null || syncStatus === "synced") && (
+              <motion.div
+                key="sync-banner"
+                initial={{ opacity: 0, y: -8, height: 0 }}
+                animate={{ opacity: 1, y: 0, height: "auto" }}
+                exit={{ opacity: 0, y: -8, height: 0 }}
+                transition={{ duration: 0.3, ease: PREMIUM_EASE }}
+                className="overflow-hidden"
+              >
+                <div className="mt-6 flex flex-col gap-3 rounded-2xl border border-[#008F51]/30 bg-[#008F51]/6 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex flex-wrap items-center gap-1.5 text-sm font-medium text-zinc-900">
+                    {syncCountdown !== null ? (
+                      <>
                         <span>
-                          {syncCountdown === 1 ? "seconde" : "seconden"}
+                          Analyse voltooid. Automatische verwerking naar de
+                          standaard start over
                         </span>
+                        <span className="inline-flex items-center gap-1 rounded-md bg-[#008F51]/15 px-2 py-0.5 font-mono text-xs font-semibold text-[#007744]">
+                          <span className="relative inline-flex h-4 min-w-5 items-center justify-center overflow-hidden">
+                            <AnimatePresence mode="popLayout" initial={false}>
+                              <motion.span
+                                key={syncCountdown}
+                                initial={{ y: -10, opacity: 0 }}
+                                animate={{ y: 0, opacity: 1 }}
+                                exit={{ y: 10, opacity: 0 }}
+                                transition={{
+                                  duration: 0.28,
+                                  ease: PREMIUM_EASE,
+                                }}
+                                className="tabular-nums leading-none"
+                              >
+                                {syncCountdown}
+                              </motion.span>
+                            </AnimatePresence>
+                          </span>
+                          <span>
+                            {syncCountdown === 1 ? "seconde" : "seconden"}
+                          </span>
+                        </span>
+                      </>
+                    ) : (
+                      <span>
+                        Ronde verwerkt en ondergebracht in de Voluntary
+                        Standard.
                       </span>
-                    </>
+                    )}
+                  </div>
+
+                  {syncCountdown !== null && (
+                    <button
+                      type="button"
+                      onClick={triggerSync}
+                      className="inline-flex shrink-0 items-center justify-center rounded-xl bg-[#008F51] px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-[#007744]"
+                    >
+                      Nu verwerken
+                    </button>
                   )}
                 </div>
-              </div>
-
-              {syncStatus === "idle" && (
-                <button
-                  type="button"
-                  onClick={triggerSync}
-                  className="inline-flex shrink-0 items-center justify-center rounded-xl bg-[#008F51] px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-[#007744]"
-                >
-                  Nu synchroniseren
-                </button>
-              )}
-            </div>
-          )}
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           {/* Bestandenlijst (altijd zichtbaar) */}
           <div className="mt-8">
@@ -1203,6 +1497,38 @@ export default function Dashboard() {
                 )}
               </div>
             )}
+          </div>
+
+          {/* Altijd zichtbare Voluntary Standard modules + grids */}
+          <div className="mt-12">
+            <div className="mb-4 flex items-center gap-2.5">
+              <div className="flex size-9 items-center justify-center rounded-xl bg-[#008F51]/10 text-[#008F51]">
+                <Layers className="size-4" />
+              </div>
+              <div>
+                <h2 className="text-lg font-semibold text-zinc-900">
+                  Voluntary Standard
+                </h2>
+                <p className="text-xs text-zinc-500">
+                  {lastProcessedAt
+                    ? `Laatst bijgewerkt om ${lastProcessedAt}`
+                    : "Nog geen verwerkte ronden opgeslagen"}
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-4">
+              {renderModuleSection(
+                "B",
+                "Module B — Basisonderdelen",
+                moduleBBlocks
+              )}
+              {renderModuleSection(
+                "C",
+                "Module C — Aanvullende onderdelen",
+                moduleCBlocks
+              )}
+            </div>
           </div>
         </div>
       </div>
