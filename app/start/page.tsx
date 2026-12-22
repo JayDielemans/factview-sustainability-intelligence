@@ -1680,6 +1680,9 @@ export default function Start() {
                 {step === 3 && (
                   <div className={`${CARD} flex flex-1 flex-col`}>
                     <div className={CARD_TITLE}>Vestigingen</div>
+                    <div className="flex flex-1 items-center justify-center py-8 text-lg text-gray-500">
+                      Hier wordt nog aan gewerkt...
+                    </div>
                   </div>
                 )}
               </motion.div>

@@ -101,6 +101,40 @@ function formatConfidence(confidence?: string): {
   }
 }
 
+function splitValueAndUnit(
+  value: string | number,
+  unit?: string
+): { value: string; unit: string } {
+  const rawValue = String(value ?? "").trim();
+  const explicitUnit = (unit ?? "").trim();
+
+  if (explicitUnit) {
+    return { value: rawValue, unit: explicitUnit };
+  }
+
+  const trailingMatch = rawValue.match(
+    /^(-?\d[\d\s.,]*)\s*([a-zA-Z€$£%°/µμ²³]+(?:\s*\/\s*[a-zA-Z0-9²³]+)*)$/
+  );
+  if (trailingMatch) {
+    return {
+      value: trailingMatch[1].trim(),
+      unit: trailingMatch[2].trim(),
+    };
+  }
+
+  const leadingCurrencyMatch = rawValue.match(
+    /^(€|\$|£)\s*(-?\d[\d\s.,]*)$/
+  );
+  if (leadingCurrencyMatch) {
+    return {
+      value: leadingCurrencyMatch[2].trim(),
+      unit: leadingCurrencyMatch[1].trim(),
+    };
+  }
+
+  return { value: rawValue, unit: "—" };
+}
+
 function formatDatapointsFound(count: number): string {
   return `${count} ${count === 1 ? "datapunt" : "datapunten"} gevonden`;
 }
@@ -186,9 +220,15 @@ export default function Dashboard() {
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const stopRequestedRef = useRef(false);
-  const uploadIntervalsRef = useRef<Map<string, ReturnType<typeof setInterval>>>(
+  const uploadIntervalsRef = useRef>>(
     new Map()
   );
+
+  const filesRef = useRef(files);
+  filesRef.current = files;
+
+  const syncStatusRef = useRef(syncStatus);
+  syncStatusRef.current = syncStatus;
 
   const clearUploadInterval = useCallback((id: string) => {
     const map = uploadIntervalsRef.current;
@@ -565,14 +605,15 @@ export default function Dashboard() {
   };
 
   const triggerSync = useCallback(async () => {
-    if (syncStatus === "syncing") return;
+    if (syncStatusRef.current === "syncing") return;
 
     setSyncCountdown(null);
     setSyncStatus("syncing");
     setSyncError(null);
 
     try {
-      const currentRelevant = files.filter(
+      const currentFiles = filesRef.current;
+      const currentRelevant = currentFiles.filter(
         (f) => f.analysisStatus === "relevant"
       );
       const currentDatapoints = currentRelevant.flatMap((f) =>
@@ -615,21 +656,21 @@ export default function Dashboard() {
         "Synchronisatie mislukt. Klik op Nu synchroniseren om het opnieuw te proberen."
       );
     }
-  }, [files, syncStatus]);
+  }, []);
 
   useEffect(() => {
     if (syncCountdown === null || syncStatus !== "idle") return;
+
     if (syncCountdown <= 0) {
       triggerSync();
       return;
     }
-    const interval = setInterval(() => {
-      setSyncCountdown((prev) => {
-        if (prev === null) return null;
-        return prev > 0 ? prev - 1 : 0;
-      });
+
+    const timeout = setTimeout(() => {
+      setSyncCountdown((prev) => (prev === null ? null : Math.max(0, prev - 1)));
     }, 1000);
-    return () => clearInterval(interval);
+
+    return () => clearTimeout(timeout);
   }, [syncCountdown, syncStatus, triggerSync]);
 
   const readyCount = files.filter(
@@ -875,17 +916,17 @@ export default function Dashboard() {
                 )}
 
                 {item.datapoints.length > 0 && (
-                  <div className="max-h-96 overflow-y-auto rounded-xl border border-zinc-200/90 bg-white">
+                  <div className="max-h-96 overflow-x-auto overflow-y-auto rounded-xl border border-zinc-200/90 bg-white">
                     <table className="w-full border-collapse text-left text-xs">
                       <thead className="sticky top-0 z-10 border-b border-zinc-200 bg-zinc-50 text-[11px] font-medium text-zinc-500">
                         <tr>
-                          <th className="px-3 py-2">Onderdeel</th>
+                          <th className="px-3 py-2 text-center">Onderdeel</th>
                           <th className="px-3 py-2">Gegeven</th>
                           <th className="px-3 py-2 text-right">Waarde</th>
-                          <th className="hidden px-3 py-2 sm:table-cell">
-                            Bron
-                          </th>
-                          <th className="px-3 py-2 text-right">
+                          <th className="px-3 py-2">Eenheid</th>
+                          <th className="px-3 py-2">Jaar</th>
+                          <th className="px-3 py-2">Paginanr</th>
+                          <th className="px-3 py-2 text-left">
                             Betrouwbaarheid
                           </th>
                         </tr>
@@ -893,17 +934,21 @@ export default function Dashboard() {
                       <tbody className="divide-y divide-zinc-100">
                         {item.datapoints.map((dp, idx) => {
                           const conf = formatConfidence(dp.confidence);
+                          const { value: splitValue, unit: splitUnit } =
+                            splitValueAndUnit(dp.value, dp.unit);
                           return (
                             <tr
                               key={`${item.id}-${dp.datapoint_id}-${idx}`}
-                              className="align-top hover:bg-zinc-50/70"
+                              className="hover:bg-zinc-50/70"
                             >
-                              <td className="px-3 py-2.5 whitespace-nowrap">
-                                <span className="rounded-md bg-[#008F51]/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-[#008F51]">
-                                  {dp.disclosure}
-                                </span>
+                              <td className="px-3 py-2.5 align-middle whitespace-nowrap">
+                                <div className="flex items-center justify-center">
+                                  <span className="inline-flex size-8 items-center justify-center rounded-lg bg-[#008F51]/10 font-mono text-[11px] font-semibold leading-none text-[#008F51]">
+                                    {dp.disclosure}
+                                  </span>
+                                </div>
                               </td>
-                              <td className="px-3 py-2.5">
+                              <td className="px-3 py-2.5 align-top">
                                 <p className="font-medium text-zinc-900">
                                   {formatDatapointLabel(dp.datapoint_id)}
                                 </p>
@@ -916,25 +961,19 @@ export default function Dashboard() {
                                   </p>
                                 )}
                               </td>
-                              <td className="px-3 py-2.5 text-right font-semibold whitespace-nowrap text-zinc-950">
-                                {dp.value}
-                                {dp.unit ? (
-                                  <span className="ml-1 font-normal text-zinc-500">
-                                    {dp.unit}
-                                  </span>
-                                ) : null}
+                              <td className="px-3 py-2.5 align-top text-right font-semibold whitespace-nowrap tabular-nums text-zinc-950">
+                                {splitValue}
                               </td>
-                              <td className="hidden px-3 py-2.5 whitespace-nowrap text-zinc-500 sm:table-cell">
-                                {[
-                                  dp.year ? String(dp.year) : null,
-                                  dp.page_number
-                                    ? `pagina ${dp.page_number}`
-                                    : null,
-                                ]
-                                  .filter(Boolean)
-                                  .join(" · ") || "—"}
+                              <td className="px-3 py-2.5 align-top whitespace-nowrap text-zinc-600">
+                                {splitUnit}
                               </td>
-                              <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                              <td className="px-3 py-2.5 align-top whitespace-nowrap tabular-nums text-zinc-600">
+                                {dp.year ? String(dp.year) : "—"}
+                              </td>
+                              <td className="px-3 py-2.5 align-top whitespace-nowrap tabular-nums text-zinc-600">
+                                {dp.page_number ? String(dp.page_number) : "—"}
+                              </td>
+                              <td className="px-3 py-2.5 align-top text-left whitespace-nowrap">
                                 <span
                                   className={`rounded px-2 py-0.5 text-[11px] font-medium ${conf.className}`}
                                 >
@@ -1040,20 +1079,24 @@ export default function Dashboard() {
                       <span>
                         Analyse voltooid. Automatische synchronisatie start over
                       </span>
-                      <span className="inline-flex min-w-16 items-center justify-center overflow-hidden rounded-md bg-[#008F51]/15 px-2 py-0.5 font-mono text-xs font-semibold text-[#007744]">
-                        <AnimatePresence mode="popLayout" initial={false}>
-                          <motion.span
-                            key={syncCountdown}
-                            initial={{ y: -10, opacity: 0 }}
-                            animate={{ y: 0, opacity: 1 }}
-                            exit={{ y: 10, opacity: 0 }}
-                            transition={{ duration: 0.28, ease: PREMIUM_EASE }}
-                            className="tabular-nums"
-                          >
-                            {syncCountdown}{" "}
-                            {syncCountdown === 1 ? "seconde" : "seconden"}
-                          </motion.span>
-                        </AnimatePresence>
+                      <span className="inline-flex items-center gap-1 rounded-md bg-[#008F51]/15 px-2 py-0.5 font-mono text-xs font-semibold text-[#007744]">
+                        <span className="relative inline-flex h-4 min-w-5 items-center justify-center overflow-hidden">
+                          <AnimatePresence mode="popLayout" initial={false}>
+                            <motion.span
+                              key={syncCountdown}
+                              initial={{ y: -10, opacity: 0 }}
+                              animate={{ y: 0, opacity: 1 }}
+                              exit={{ y: 10, opacity: 0 }}
+                              transition={{ duration: 0.28, ease: PREMIUM_EASE }}
+                              className="tabular-nums leading-none"
+                            >
+                              {syncCountdown}
+                            </motion.span>
+                          </AnimatePresence>
+                        </span>
+                        <span>
+                          {syncCountdown === 1 ? "seconde" : "seconden"}
+                        </span>
                       </span>
                     </>
                   )}
