@@ -1,0 +1,13 @@
+services:
+  db: 
+    image: postgres:18
+    environment:
+      POSTGRES_USER: webapp
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD}
+      POSTGRES_DB: "factview_fi"
+    ports: 
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - factview_fi_data:/var/lib/postgresql
+volumes: 
+  factview_fi_data:
