@@ -50,6 +50,7 @@ import type {
 } from "@/types/start";
 import { KVK_RECHTSVORMEN, NACE_CATEGORIES } from "@/lib/company-data";
 import countries from "i18n-iso-countries";
+import { searchBusinessData } from "@/lib/providers/kvk";
 
 type Step2Errors = Partial<
   Record<"fte" | "dochterondernemingen" | "certificaten", boolean>
@@ -457,7 +458,7 @@ function NaceSelector({
                   })
                 )
               ) : currentCategory ? (
-                currentCategory.items.map((item) => {
+                currentCategory.items.map((item: NaceSubItem) => {
                   const checked = selectedCodes.includes(item.code);
                   return (
                     <label
@@ -480,8 +481,8 @@ function NaceSelector({
                 })
               ) : (
                 NACE_CATEGORIES.map((cat) => {
-                  const selectedInCat = cat.items.filter((i) =>
-                    selectedCodes.includes(i.code)
+                  const selectedInCat = cat.items.filter((item : NaceSubItem) =>
+                    selectedCodes.includes(item.code)
                   ).length;
                   return (
                     <button
@@ -662,10 +663,8 @@ export default function Start() {
     setSearchError(false);
 
     try {
-      const res = await fetch(`/api/kvk?query=${encodeURIComponent(trimmed)}`);
-      if (!res.ok) throw new Error("not-found");
-
-      const data = await res.json();
+      
+      const data = await searchBusinessData(trimmed);
 
       const nextForm: CompanyForm = {
         ...formData,
@@ -1004,7 +1003,7 @@ export default function Start() {
                               <SelectContent
                                 side="top"
                                 align="start"
-                                className="w-[var(--radix-select-trigger-width)]"
+                                className="w-(--radix-select-trigger-width)"
                               >
                                 {KVK_RECHTSVORMEN.map((vorm) => (
                                   <SelectItem
@@ -1681,6 +1680,9 @@ export default function Start() {
                 {step === 3 && (
                   <div className={`${CARD} flex flex-1 flex-col`}>
                     <div className={CARD_TITLE}>Vestigingen</div>
+                    <div className="flex flex-1 items-center justify-center py-8 text-lg text-gray-500">
+                      Hier wordt nog aan gewerkt...
+                    </div>
                   </div>
                 )}
               </motion.div>
